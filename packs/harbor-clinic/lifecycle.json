@@ -1,0 +1,41 @@
+{
+  "identityProfiles": [
+    {
+      "name": "Clinic Staff",
+      "description": "Everyone on the payroll",
+      "owner": "ruth.adeyemi",
+      "source": "Staff HR",
+      "attributes": {
+        "uid": { "source": "Clinic Directory", "attribute": "sAMAccountName" },
+        "firstname": "givenName",
+        "lastname": "familyName",
+        "displayName": "fullName",
+        "email": "email",
+        "department": "department",
+        "title": "jobTitle",
+        "ward": "ward"
+      }
+    },
+    {
+      "name": "Contractors",
+      "description": "People who work here through an agency or a contract",
+      "owner": "nadia.rahman",
+      "source": "Contractor Registry",
+      "attributes": {
+        "uid": { "source": "Clinic Directory", "attribute": "sAMAccountName" },
+        "firstname": "givenName",
+        "lastname": "familyName",
+        "displayName": "fullName",
+        "email": "email",
+        "department": "department",
+        "title": "assignment",
+        "ward": "ward"
+      }
+    }
+  ],
+  "states": [
+    { "name": "Active", "technicalName": "active", "identityState": "ACTIVE", "accounts": "ENABLE" },
+    { "name": "Parental Leave", "technicalName": "parentalLeave", "identityState": "INACTIVE_SHORT_TERM", "accounts": "DISABLE" },
+    { "name": "Ended", "technicalName": "ended", "identityState": "INACTIVE_LONG_TERM", "accounts": "DISABLE", "removeAllAccess": true }
+  ]
+}

@@ -1,0 +1,119 @@
+{
+  "cluster": { "name": "Harbor VA Cluster", "description": "Virtual appliances in the clinic's server room", "appliance": "harbor-va-01" },
+  "sources": [
+    {
+      "name": "Staff HR",
+      "type": "DelimitedFile",
+      "connector": "delimited-file-angularsc",
+      "connectionType": "file",
+      "owner": "ruth.adeyemi",
+      "accountSchema": {
+        "identityAttribute": "staffId",
+        "displayAttribute": "fullName",
+        "attributes": ["staffId", "givenName", "familyName", "fullName", "email", "department", "jobTitle", "ward", "managerId", "startDate", "status"]
+      },
+      "accounts": {
+        "where": { "employment": "Employee" },
+        "attributes": {
+          "staffId": "{employeeNumber}",
+          "givenName": "{firstName}",
+          "familyName": "{lastName}",
+          "fullName": "{name}",
+          "email": "{email}",
+          "department": "{department}",
+          "jobTitle": "{title}",
+          "ward": "{ward}",
+          "managerId": "{manager.employeeNumber}",
+          "startDate": "{startDate}",
+          "status": "{state}"
+        }
+      }
+    },
+    {
+      "name": "Contractor Registry",
+      "description": "Agency nurses, locum physicians and external engineers",
+      "type": "DelimitedFile",
+      "connector": "delimited-file-angularsc",
+      "connectionType": "file",
+      "owner": "nadia.rahman",
+      "accountSchema": {
+        "identityAttribute": "contractId",
+        "displayAttribute": "fullName",
+        "attributes": ["contractId", "givenName", "familyName", "fullName", "email", "department", "assignment", "ward", "sponsor", "startDate", "status"]
+      },
+      "accounts": {
+        "where": { "employment": "Contractor" },
+        "attributes": {
+          "contractId": "{employeeNumber}",
+          "givenName": "{firstName}",
+          "familyName": "{lastName}",
+          "fullName": "{name}",
+          "email": "{email}",
+          "department": "{department}",
+          "assignment": "{title}",
+          "ward": "{ward}",
+          "sponsor": "{manager.email}",
+          "startDate": "{startDate}",
+          "status": "{state}"
+        }
+      }
+    },
+    {
+      "name": "Clinic Directory",
+      "type": "Active Directory - Direct",
+      "connector": "active-directory-angularsc",
+      "connectionType": "direct",
+      "owner": "nadia.rahman",
+      "accountSchema": {
+        "identityAttribute": "distinguishedName",
+        "displayAttribute": "sAMAccountName",
+        "attributes": ["distinguishedName", "sAMAccountName", "givenName", "sn", "displayName", "mail"]
+      },
+      "entitlements": {
+        "attribute": "memberOf",
+        "type": "group",
+        "values": [
+          { "name": "Clinic Network", "value": "CN=Network,OU=Groups,DC=harbor,DC=example", "description": "Wi-Fi and shared workstations" },
+          { "name": "Remote Access", "value": "CN=Remote,OU=Groups,DC=harbor,DC=example", "description": "Access from outside the clinic" },
+          { "name": "Administrator", "value": "CN=Admins,OU=Groups,DC=harbor,DC=example", "description": "Full control of the directory", "privileged": true }
+        ]
+      },
+      "accounts": {
+        "attributes": {
+          "distinguishedName": "CN={name},OU={employment},DC=harbor,DC=example",
+          "sAMAccountName": "{alias}",
+          "givenName": "{firstName}",
+          "sn": "{lastName}",
+          "displayName": "{name}",
+          "mail": "{email}"
+        }
+      },
+      "uncorrelatedAccounts": [
+        {
+          "attributes": { "distinguishedName": "CN=lab-scanner,OU=Devices,DC=harbor,DC=example", "sAMAccountName": "lab-scanner", "displayName": "Laboratory scanner" },
+          "entitlements": ["Clinic Network"]
+        }
+      ]
+    },
+    {
+      "name": "Patient Records",
+      "type": "JDBC",
+      "connector": "jdbc-angularsc",
+      "connectionType": "direct",
+      "owner": "pieter.vos",
+      "accountSchema": { "identityAttribute": "login", "displayAttribute": "name", "attributes": ["login", "name", "email", "department"] },
+      "entitlements": {
+        "attribute": "permissions",
+        "type": "permission",
+        "values": [
+          { "name": "Read Records", "value": "EHR_READ", "description": "Open the records of patients in care" },
+          { "name": "Write Records", "value": "EHR_WRITE", "description": "Add notes and results" },
+          { "name": "Prescribe Medication", "value": "RX_PRESCRIBE", "description": "Order medication for a patient" },
+          { "name": "Dispense Medication", "value": "RX_DISPENSE", "description": "Release medication from the pharmacy" },
+          { "name": "Break Glass", "value": "EHR_EMERGENCY", "description": "Open any record in an emergency", "privileged": true },
+          { "name": "Administrator", "value": "EHR_ADMIN", "description": "Manage users and audit logs", "privileged": true }
+        ]
+      }
+    }
+  ]
+}

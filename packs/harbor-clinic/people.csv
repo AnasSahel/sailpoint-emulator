@@ -1,0 +1,13 @@
+alias,firstName,lastName,department,title,manager,city,country,state,employeeNumber,startDate,employment,ward
+ruth.adeyemi,Ruth,Adeyemi,Management,Clinic Director,,Rotterdam,NL,active,E100,2014-03-01,Employee,
+pieter.vos,Pieter,Vos,Medicine,Head Physician,ruth.adeyemi,Rotterdam,NL,active,E101,2015-09-01,Employee,Cardiology
+leila.haddadi,Leila,Haddadi,Medicine,Cardiologist,pieter.vos,Rotterdam,NL,active,E102,2019-01-15,Employee,Cardiology
+jonas.berg,Jonas,Berg,Medicine,Emergency Physician,pieter.vos,Rotterdam,NL,active,E103,2021-06-01,Employee,Emergency
+marta.nowak,Marta,Nowak,Nursing,Head Nurse,ruth.adeyemi,Rotterdam,NL,active,E104,2013-05-01,Employee,Emergency
+kofi.mensah,Kofi,Mensah,Nursing,Nurse,marta.nowak,Rotterdam,NL,active,E105,2022-02-01,Employee,Emergency
+elena.popa,Elena,Popa,Nursing,Nurse,marta.nowak,Rotterdam,NL,parentalLeave,E106,2020-10-01,Employee,Cardiology
+hugo.lambert,Hugo,Lambert,Pharmacy,Pharmacist,ruth.adeyemi,Rotterdam,NL,active,E107,2017-04-01,Employee,
+nadia.rahman,Nadia,Rahman,IT,IT and Security Manager,ruth.adeyemi,Rotterdam,NL,active,E108,2018-08-01,Employee,
+iris.dekker,Iris,Dekker,Nursing,Agency Nurse,marta.nowak,Delft,NL,active,C501,2026-01-01,Contractor,Emergency
+tom.walsh,Tom,Walsh,Medicine,Locum Physician,pieter.vos,The Hague,NL,active,C502,2025-11-01,Contractor,Emergency
+viktor.sand,Viktor,Sand,IT,Network Engineer,nadia.rahman,Delft,NL,ended,C503,2025-02-01,Contractor,

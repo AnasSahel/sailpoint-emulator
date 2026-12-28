@@ -1,0 +1,52 @@
+{
+  "accessProfiles": [
+    { "name": "Clinic Basics", "description": "Network access for everyone on site", "owner": "nadia.rahman", "source": "Clinic Directory", "entitlements": ["Clinic Network"] },
+    { "name": "Work Remotely", "description": "Access from outside the clinic", "owner": "nadia.rahman", "source": "Clinic Directory", "entitlements": ["Remote Access"] },
+    { "name": "Patient Care", "description": "Read and write patient records", "owner": "marta.nowak", "source": "Patient Records", "entitlements": ["Read Records", "Write Records"] },
+    { "name": "Prescribing", "description": "Order medication", "owner": "pieter.vos", "source": "Patient Records", "entitlements": ["Prescribe Medication"] },
+    { "name": "Dispensing", "description": "Release medication", "owner": "hugo.lambert", "source": "Patient Records", "entitlements": ["Read Records", "Dispense Medication"] },
+    { "name": "Emergency Records", "description": "Open any record in an emergency", "owner": "pieter.vos", "source": "Patient Records", "entitlements": ["Break Glass"] }
+  ],
+  "roles": [
+    {
+      "name": "On Site",
+      "description": "What everyone at the clinic gets",
+      "owner": "nadia.rahman",
+      "accessProfiles": ["Clinic Basics"],
+      "membership": [{ "attribute": "employment", "operation": "NOT_EQUALS", "value": "None" }]
+    },
+    {
+      "name": "Physician",
+      "description": "Access for physicians",
+      "owner": "pieter.vos",
+      "accessProfiles": ["Patient Care", "Prescribing"],
+      "membership": [{ "attribute": "department", "operation": "EQUALS", "value": "Medicine" }]
+    },
+    {
+      "name": "Nurse",
+      "description": "Access for nurses",
+      "owner": "marta.nowak",
+      "accessProfiles": ["Patient Care"],
+      "membership": [{ "attribute": "department", "operation": "EQUALS", "value": "Nursing" }]
+    },
+    {
+      "name": "Emergency Physician",
+      "description": "Emergency access for employed physicians on the emergency ward",
+      "owner": "pieter.vos",
+      "accessProfiles": ["Emergency Records"],
+      "membership": [
+        { "attribute": "department", "operation": "EQUALS", "value": "Medicine" },
+        { "attribute": "ward", "operation": "EQUALS", "value": "Emergency" },
+        { "attribute": "employment", "operation": "EQUALS", "value": "Employee" }
+      ]
+    },
+    { "name": "Pharmacist", "description": "Access for the pharmacy, on request", "owner": "hugo.lambert", "accessProfiles": ["Dispensing"] }
+  ],
+  "grants": [
+    { "person": "hugo.lambert", "role": "Pharmacist" },
+    { "person": "leila.haddadi", "accessProfile": "Dispensing" },
+    { "person": "leila.haddadi", "accessProfile": "Work Remotely" },
+    { "person": "nadia.rahman", "entitlement": "Clinic Directory/Administrator" },
+    { "person": "nadia.rahman", "entitlement": "Patient Records/Administrator" }
+  ]
+}
