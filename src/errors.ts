@@ -1,0 +1,25 @@
+import { randomUUID } from "node:crypto";
+
+/** An error in the format of the SailPoint API: `{ detailCode, trackingId, messages, causes }`. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly body: unknown;
+
+  constructor(status: number, detailCode: string, text: string, body?: unknown) {
+    super(text);
+    this.status = status;
+    this.body = body ?? {
+      detailCode,
+      trackingId: randomUUID().replaceAll("-", ""),
+      messages: [{ locale: "en-US", localeOrigin: "DEFAULT", text }],
+      causes: [],
+    };
+  }
+}
+
+export const badRequest = (text: string) => new ApiError(400, "400.1 Bad request content", text);
+export const notFound = (what: string, id?: string) =>
+  new ApiError(404, "404 Not found", id === undefined ? what : `The server did not find a current representation for the target resource: ${what} "${id}".`);
+export const conflict = (text: string) => new ApiError(400, "400.1.409 Reference conflict", text);
+export const unauthorized = (text: string) => new ApiError(401, "", text, { error: text });
+export const forbidden = (text: string) => new ApiError(403, "403 Forbidden", text);
