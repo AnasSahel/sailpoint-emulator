@@ -255,6 +255,8 @@ test("a mistake in an incident is refused, and says where it is", () => {
     [incident({ type: "aggregation", outcome: "stall" }), /atPercent goes with/],
     [incident({ type: "aggregation", outcome: "fail", atPercent: 3 }), /atPercent goes with/],
     [incident({ type: "aggregation", outcome: "stop", atPercent: 100 }), /from 0 to 99/],
+    [incident({ type: "aggregation", outcome: "stop", atPercent: 40, seconds: 60 }), /seconds goes with "stall" only/],
+    [incident({ type: "aggregation", outcome: "stall", atPercent: 40, seconds: 0 }), /seconds must be a whole number/],
   ];
   for (const [value, message] of cases) assert.throws(() => emulator.incidents.turnOnCustom(value), message);
   assert.deepEqual(emulator.incidents.list(), []);

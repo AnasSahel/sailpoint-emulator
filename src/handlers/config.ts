@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
 import type { Context, Handlers } from "../context.ts";
+import type { Emulator } from "../emulator.ts";
 import { badRequest, notFound } from "../errors.ts";
+import type { JobKind } from "../jobs.ts";
 import { ACCESS_PATHS, identityOf, ref } from "../model.ts";
 import { applyPatch } from "../patch.ts";
 import type { Json } from "../schema.ts";
-import { type Obj, hexId, now, uuid } from "../store.ts";
+import { type Obj, type Store, hexId, uuid } from "../store.ts";
 import { transformProblem } from "../transforms.ts";
 
 const secret = () => randomBytes(32).toString("hex");
@@ -20,34 +22,65 @@ const EMPTY_TYPES = new Set(["ACCESS_REQUEST_CONFIG", "ATTR_SYNC_SOURCE_CONFIG",
 const EXPORTS = "/_sp-config-exports";
 const IMPORTS = "/_sp-config-imports";
 
-function selected(ctx: Context, options: Obj): [type: string, items: Obj[]][] {
-  const { includeTypes, excludeTypes, objectOptions } = options;
+function checkTypes({ includeTypes }: Obj): void {
   for (const type of includeTypes ?? []) if (!CONFIG_OBJECTS[type] && !EMPTY_TYPES.has(type)) throw badRequest(`The object type "${type}" cannot be exported.`);
+}
+
+function selected(store: Store, options: Obj): [type: string, items: Obj[]][] {
+  const { includeTypes, excludeTypes, objectOptions } = options;
   const types = includeTypes?.length ? includeTypes : Object.keys(CONFIG_OBJECTS);
   return types.filter((t: string) => CONFIG_OBJECTS[t] && !excludeTypes?.includes(t)).map((type: string) => {
     const { includedIds = [], includedNames = [] } = objectOptions?.[type] ?? {};
-    const all = ctx.collection(CONFIG_OBJECTS[type]!).all();
+    const all = store.collection(CONFIG_OBJECTS[type]!).all();
     return [type, includedIds?.length || includedNames?.length ? all.filter((o) => includedIds?.includes(o.id) || includedNames?.includes(o.name)) : all];
   });
 }
 
 const publicFields = (item: Obj) => Object.fromEntries(Object.entries(item).filter(([k]) => !k.startsWith("_")));
 
-function job(ctx: Context, path: string, type: "EXPORT" | "IMPORT", description: string, extra: Obj): Obj {
-  const at = now();
-  return ctx.collection(path).put({ id: uuid(), jobId: "", status: "COMPLETE", type, description, expiration: new Date(Date.now() + 7 * 86_400_000).toISOString(), created: at, modified: at, completed: at, ...extra });
+/** Starts an export or an import, which `configJob` does when its time has come. */
+function startConfigJob(ctx: Context, type: "EXPORT" | "IMPORT", description: string, data: Obj): Obj {
+  const { emulator } = ctx;
+  const j = newConfigJob(emulator, type, description);
+  emulator.jobs.start("config", { ...data, id: j.id, type }, emulator.config.jobSeconds * 1000);
+  return jobView(j);
 }
+
+function newConfigJob({ store }: Emulator, type: "EXPORT" | "IMPORT", description: string): Obj {
+  const at = store.now();
+  return store.collection(type === "EXPORT" ? EXPORTS : IMPORTS).put({ id: uuid(), jobId: "", status: "IN_PROGRESS", type, description, expiration: new Date(store.clock.time + 7 * 86_400_000).toISOString(), created: at, modified: at });
+}
+
+const finish = ({ store }: Emulator, j: Obj, result: Obj) => store.collection(j.type === "EXPORT" ? EXPORTS : IMPORTS).update(j, { status: "COMPLETE", completed: store.now(), ...result });
 const jobView = (j: Obj) => ({ ...publicFields(j), jobId: j.id });
+
+/** The file that a job made, or a 404 while it is not there yet. */
+function download(ctx: Context, path: string, field: string): Json {
+  const j = ctx.item(path);
+  if (j.status !== "COMPLETE") throw notFound("result of the unfinished job", j.id);
+  return j[field];
+}
+
+export const configJob: JobKind = {
+  run(emulator, { id, type, options, bundle, preview }) {
+    const j = emulator.store.collection(type === "EXPORT" ? EXPORTS : IMPORTS).get(id);
+    if (!j) return;
+    if (type === "EXPORT") finish(emulator, j, { _bundle: exported(emulator, options) });
+    else finish(emulator, j, { _results: imported(emulator, bundle, options, preview) });
+  },
+};
+
+function exported({ store, config }: Emulator, options: Obj): Obj {
+  const objects = selected(store, options).flatMap(([type, items]) => items.map((o) => ({ version: 1, self: { type, id: o.id ?? o.name, name: o.name }, object: structuredClone(publicFields(o)) })));
+  return { version: 1, timestamp: store.now(), tenant: config.org, description: options.description ?? "", options: { excludeTypes: options.excludeTypes ?? [], includeTypes: options.includeTypes ?? [], objectOptions: options.objectOptions ?? {} }, objects };
+}
 
 function exportConfig(ctx: Context): Obj {
   const options = ctx.body ?? {};
-  const objects = selected(ctx, options).flatMap(([type, items]) => items.map((o) => ({ version: 1, self: { type, id: o.id ?? o.name, name: o.name }, object: structuredClone(publicFields(o)) })));
-  const { config } = ctx.emulator;
-  const bundle = { version: 1, timestamp: now(), tenant: config.org, description: options.description ?? "", options: { excludeTypes: options.excludeTypes ?? [], includeTypes: options.includeTypes ?? [], objectOptions: options.objectOptions ?? {} }, objects };
-  return jobView(job(ctx, EXPORTS, "EXPORT", options.description ?? "", { _bundle: bundle }));
+  checkTypes(options);
+  return startConfigJob(ctx, "EXPORT", options.description ?? "", { options });
 }
 
-/** Matches objects by ID first and by name second, like the tenant, so a bundle can move between tenants. */
 function importConfig(ctx: Context): Obj {
   const parse = (text: string | undefined, what: string): Json => {
     try {
@@ -59,9 +92,17 @@ function importConfig(ctx: Context): Obj {
   const bundle = parse(ctx.files.data?.content.toString("utf8") ?? ctx.body?.data, "import file");
   if (!Array.isArray(bundle?.objects)) throw badRequest('Send the exported file as the multipart field "data".');
   const options = parse(ctx.files.options?.content.toString("utf8") ?? ctx.body?.options, "options field") ?? {};
-  const preview = ctx.query.get("preview") === "true";
+  return startConfigJob(ctx, "IMPORT", bundle.description ?? "", { bundle, options, preview: ctx.query.get("preview") === "true" });
+}
+
+/** Matches objects by ID first and by name second, like the tenant, so a bundle can move between tenants. */
+function imported(emulator: Emulator, bundle: Obj, options: Obj, preview: boolean): Obj {
   const results: Obj = {};
-  const backup = preview ? undefined : exportConfig(ctx);
+  let backup: Obj | undefined;
+  if (!preview) {
+    backup = newConfigJob(emulator, "EXPORT", "");
+    finish(emulator, backup, { _bundle: exported(emulator, {}) });
+  }
 
   for (const { self, object } of bundle.objects as Obj[]) {
     if (options.includeTypes?.length && !options.includeTypes.includes(self.type)) continue;
@@ -74,7 +115,7 @@ function importConfig(ctx: Context): Obj {
       note(result.errors, "IMPORT_FAILED", `${self.name}: ${problem}`);
       continue;
     }
-    const items = ctx.collection(path);
+    const items = emulator.store.collection(path);
     const existing = items.get(self.id) ?? items.find((x) => x.name === self.name);
     note(result.infos, existing ? "OBJECT_UPDATED" : "OBJECT_CREATED", `${self.name} ${preview ? "would be" : "was"} ${existing ? "updated" : "created"}.`);
     if (!preview) {
@@ -83,7 +124,7 @@ function importConfig(ctx: Context): Obj {
     }
     result.importedObjects.push({ type: self.type, id: existing?.id ?? self.id, name: self.name });
   }
-  return jobView(job(ctx, IMPORTS, "IMPORT", bundle.description ?? "", { _results: { results, exportJobId: backup?.jobId ?? null } }));
+  return { results, exportJobId: backup?.id ?? null };
 }
 
 // ---- Tokens and API clients ----
@@ -91,7 +132,7 @@ function importConfig(ctx: Context): Obj {
 const newToken = (ctx: Context) => {
   const { body } = ctx;
   return ctx.collection("/personal-access-tokens").put({
-    id: hexId(), name: body.name, scope: body.scope ?? ["sp:scopes:all"], owner: ref(identityOf(ctx.store, ctx.me), "IDENTITY"), created: now(), lastUsed: null, managed: false, accessTokenValiditySeconds: body.accessTokenValiditySeconds ?? 43_200,
+    id: hexId(), name: body.name, scope: body.scope ?? ["sp:scopes:all"], owner: ref(identityOf(ctx.store, ctx.me), "IDENTITY"), created: ctx.now(), lastUsed: null, managed: false, accessTokenValiditySeconds: body.accessTokenValiditySeconds ?? 43_200,
     expirationDate: body.expirationDate ?? null, userAwareTokenNeverExpires: Boolean(body.userAwareTokenNeverExpires), integrationId: null, sendNotifications: false, _secret: secret(),
   });
 };
@@ -125,7 +166,7 @@ function setTags(ctx: Context, objectRef: Obj, tags: string[]): Obj {
   if (!path) throw badRequest(`Objects of type ${objectRef.type} cannot be tagged.`);
   const target = ctx.require(path, objectRef.id);
   const names = [...new Set(tags.map((t) => t.toUpperCase()))];
-  for (const name of names) if (!ctx.collection("/tags").find((t) => t.name === name)) ctx.collection("/tags").put({ id: uuid(), name, created: now(), modified: now(), tagCategoryRefs: [] });
+  for (const name of names) if (!ctx.collection("/tags").find((t) => t.name === name)) ctx.collection("/tags").put({ id: uuid(), name, created: ctx.now(), modified: ctx.now(), tagCategoryRefs: [] });
   const old = tagged(ctx, objectRef.type, objectRef.id);
   if (old) ctx.collection(TAGGED).delete(old);
   return ctx.collection(TAGGED).put({ id: `${objectRef.type}:${objectRef.id}`, objectRef: { type: objectRef.type, id: objectRef.id, name: target.name }, tags: names });
@@ -140,10 +181,10 @@ const taggedOr404 = (ctx: Context) => {
 export const configHandlers: Handlers = {
   "POST /sp-config/export": exportConfig,
   "GET /sp-config/export/{}": (ctx) => jobView(ctx.item(EXPORTS)),
-  "GET /sp-config/export/{}/download": (ctx) => ctx.item(EXPORTS)._bundle,
+  "GET /sp-config/export/{}/download": (ctx) => download(ctx, EXPORTS, "_bundle"),
   "POST /sp-config/import": importConfig,
   "GET /sp-config/import/{}": (ctx) => jobView(ctx.item(IMPORTS)),
-  "GET /sp-config/import/{}/download": (ctx) => ctx.item(IMPORTS)._results,
+  "GET /sp-config/import/{}/download": (ctx) => download(ctx, IMPORTS, "_results"),
   "GET /sp-config/config-objects": () => Object.keys(CONFIG_OBJECTS).map((objectType) => ({ objectType, referenceExtractors: [], signatureRequired: false, internalImportAllowed: false, alwaysResolveById: false, legacyObject: false, onePerTenant: false, exportable: true, rules: { takeFromTargetRules: [], defaultRules: [], editable: true } })),
 
   "GET /personal-access-tokens": (ctx) => {
@@ -179,7 +220,7 @@ export const configHandlers: Handlers = {
   "POST /tags": (ctx) => {
     const name = String(ctx.body.name).toUpperCase();
     if (ctx.collection("/tags").find((t) => t.name === name)) throw badRequest(`The tag "${name}" already exists.`);
-    return ctx.collection("/tags").put({ id: uuid(), name, created: now(), modified: now(), tagCategoryRefs: [] });
+    return ctx.collection("/tags").put({ id: uuid(), name, created: ctx.now(), modified: ctx.now(), tagCategoryRefs: [] });
   },
   "GET /tagged-objects/{}": (ctx) => ctx.page(ctx.collection(TAGGED).all().filter((t) => t.objectRef.type === ctx.params[0])),
   "GET /tagged-objects/{}/{}": taggedOr404,
@@ -205,10 +246,10 @@ export const configHandlers: Handlers = {
 
   "GET /managed-clients/{}/status": (ctx) => {
     const client = ctx.item("/managed-clients");
-    return { body: { id: client.id, clusterId: client.clusterId, alertKey: "", internal_ip: client.ipAddress ?? "10.0.0.10", hostname: client.name }, status: "NORMAL", type: client.type ?? "VA", timestamp: now() };
+    return { body: { id: client.id, clusterId: client.clusterId, alertKey: "", internal_ip: client.ipAddress ?? "10.0.0.10", hostname: client.name }, status: "NORMAL", type: client.type ?? "VA", timestamp: ctx.now() };
   },
   "GET /tenant": (ctx) => {
     const { config, tenantId } = ctx.emulator;
-    return { id: tenantId, name: config.org, fullName: `${config.org} (emulated)`, pod: config.pod, region: "local", description: "A tenant of the SailPoint emulator", products: [{ productName: "idn", url: null, productTenantId: tenantId, productRegion: "local", productRight: null, apiUrl: null, licenses: [], attributes: {}, zone: "local", status: "active", statusDateTime: now(), reason: "", notes: "", dateCreated: null, lastUpdated: null, orgType: "development" }] };
+    return { id: tenantId, name: config.org, fullName: `${config.org} (emulated)`, pod: config.pod, region: "local", description: "A tenant of the SailPoint emulator", products: [{ productName: "idn", url: null, productTenantId: tenantId, productRegion: "local", productRight: null, apiUrl: null, licenses: [], attributes: {}, zone: "local", status: "active", statusDateTime: ctx.now(), reason: "", notes: "", dateCreated: null, lastUpdated: null, orgType: "development" }] };
   },
 };

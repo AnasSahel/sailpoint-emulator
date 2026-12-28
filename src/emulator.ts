@@ -5,8 +5,9 @@ import { Context, type Handler, Reply, type Upload } from "./context.ts";
 import { ApiError, badRequest, forbidden } from "./errors.ts";
 import { lookup } from "./filter.ts";
 import { type Fidelity, GenericEngine } from "./generic.ts";
-import { extraOperations, fixedAnswers, handlers } from "./handlers/index.ts";
+import { extraOperations, fixedAnswers, handlers, jobKinds } from "./handlers/index.ts";
 import { Incidents } from "./incidents.ts";
+import { Jobs } from "./jobs.ts";
 import { DEFAULT_COMPANY, type Pack, PackError, loadPack } from "./pack.ts";
 import { Router } from "./router.ts";
 import { type Json, Schemas } from "./schema.ts";
@@ -25,13 +26,15 @@ export interface Config {
   empty: boolean;
   /** What goes wrong from the start: names of files in incidents/, or paths. */
   incidents: string[];
+  /** How long an aggregation, an export or an import takes, in seconds on the tenant's clock. 0 is at once. */
+  jobSeconds: number;
   /** Requests allowed per token in 10 seconds. SailPoint allows 100. 0 turns it off. */
   rateLimit: number;
   /** Reject experimental endpoints when the X-SailPoint-Experimental header is missing. */
   enforceExperimental: boolean;
 }
 
-export const defaults: Omit<Config, "org"> = { company: DEFAULT_COMPANY, pod: "emulator", empty: false, incidents: [], rateLimit: 0, enforceExperimental: false };
+export const defaults: Omit<Config, "org"> = { company: DEFAULT_COMPANY, pod: "emulator", empty: false, incidents: [], jobSeconds: 0, rateLimit: 0, enforceExperimental: false };
 
 export interface ApiRequest {
   method: string;
@@ -62,6 +65,7 @@ export class Emulator {
   readonly router: Router;
   readonly auth: Auth;
   readonly incidents: Incidents;
+  readonly jobs: Jobs;
   readonly adminId = stableId("identity:slpt.admin");
   readonly tenantId: string;
   readonly generic: GenericEngine;
@@ -73,11 +77,12 @@ export class Emulator {
     this.pack = this.config.empty ? undefined : pack;
     this.tenantId = stableUuid(`tenant:${this.config.org}`);
     const catalog = loadCatalog();
-    this.schemas = new Schemas(catalog.schemas);
+    this.schemas = new Schemas(catalog.schemas, () => this.store.now());
     this.router = new Router([...catalog.operations, ...extraOperations]);
     this.generic = new GenericEngine(this.schemas, this.router);
     this.auth = new Auth(this);
     this.incidents = new Incidents(this, this.config.incidents);
+    this.jobs = new Jobs(this, jobKinds);
     // In memory first, so that a company or an incident with a mistake in it never touches the data file.
     this.store = new Store();
     this.reset();
@@ -90,7 +95,7 @@ export class Emulator {
     if (loaded) this.incidents.start();
   }
 
-  /** Back to the company and the incidents chosen at start. */
+  /** Back to the company and the incidents chosen at start, and to real time. */
   reset(): void {
     this.store.clear();
     seed(this, this.pack);
@@ -102,6 +107,7 @@ export class Emulator {
   }
 
   handle(request: ApiRequest): ApiResponse {
+    this.jobs.settle();
     const requestId = randomUUID().replaceAll("-", "");
     const headers: Record<string, string> = { "SLPT-Request-ID": requestId };
     const late: { delayMs?: number } = {};

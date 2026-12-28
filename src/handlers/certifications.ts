@@ -2,7 +2,7 @@ import type { Context, Handlers } from "../context.ts";
 import { badRequest } from "../errors.ts";
 import { type AccessType, accessProfilesOf, accountsOf, entitlementsOfAccount, identityOf, revoke, rolesOf } from "../model.ts";
 import { searchMatcher } from "../search.ts";
-import { type Obj, hexId, now } from "../store.ts";
+import { type Obj, hexId } from "../store.ts";
 import { documents } from "./search.ts";
 
 /** Campaigns generate certifications (one per reviewer), which hold review items (one per access). */
@@ -17,7 +17,7 @@ function createCampaign(ctx: Context): Obj {
   if (!["MANAGER", "SOURCE_OWNER", "SEARCH"].includes(type)) throw badRequest(`The emulator runs MANAGER, SOURCE_OWNER and SEARCH campaigns, not ${type}.`);
   for (const id of ctx.body.sourceOwnerCampaignInfo?.sourceIds ?? []) ctx.require("/sources", id);
   return ctx.emulator.generic.create(ctx, "/campaigns", {
-    status: "STAGED", deadline: ctx.body.deadline ?? new Date(Date.now() + 14 * 86_400_000).toISOString(), correlatedStatus: ctx.body.correlatedStatus ?? "CORRELATED", emailNotificationEnabled: ctx.body.emailNotificationEnabled ?? false,
+    status: "STAGED", deadline: ctx.body.deadline ?? new Date(ctx.store.clock.time + 14 * 86_400_000).toISOString(), correlatedStatus: ctx.body.correlatedStatus ?? "CORRELATED", emailNotificationEnabled: ctx.body.emailNotificationEnabled ?? false,
     autoRevokeAllowed: ctx.body.autoRevokeAllowed ?? false, recommendationsEnabled: ctx.body.recommendationsEnabled ?? false, mandatoryCommentRequirement: ctx.body.mandatoryCommentRequirement ?? "NO_DECISIONS", totalCertifications: 0, completedCertifications: 0, alerts: null,
   });
 }
@@ -36,7 +36,7 @@ function assignments(ctx: Context, c: Obj): Map<string, { identities: Obj[]; sou
     }
   } else {
     const info = c.searchCampaignInfo ?? {};
-    const matches = info.query ? searchMatcher({ query: { query: info.query } }) : undefined;
+    const matches = info.query ? searchMatcher({ query: { query: info.query } }, ctx.store.clock.time) : undefined;
     const ids = new Set(info.identityIds ?? (matches ? documents(ctx.emulator, "identities").filter(matches).map((d) => d.id) : []));
     add(info.reviewer?.id ?? info.reviewerId ?? ctx.me, { identities: identities.filter((i) => ids.has(i.id)) });
   }
@@ -82,7 +82,7 @@ function activate(ctx: Context): Obj {
     if (!count) continue;
     total++;
     ctx.collection("/certifications").put({
-      id, name: `${kind} ${who.name}`, created: now(), modified: now(), completed: false, identitiesCompleted: 0, identitiesTotal: people.size, decisionsMade: 0, decisionsTotal: count, due: c.deadline, signed: null, reviewer: reviewer(who), reassignment: null, hasErrors: false, errorMessage: null, phase: "ACTIVE",
+      id, name: `${kind} ${who.name}`, created: ctx.now(), modified: ctx.now(), completed: false, identitiesCompleted: 0, identitiesTotal: people.size, decisionsMade: 0, decisionsTotal: count, due: c.deadline, signed: null, reviewer: reviewer(who), reassignment: null, hasErrors: false, errorMessage: null, phase: "ACTIVE",
       campaign: { id: c.id, name: c.name, type: "CAMPAIGN", campaignType: c.type, description: c.description, correlatedStatus: c.correlatedStatus, mandatoryCommentRequirement: c.mandatoryCommentRequirement },
     });
   }
@@ -117,7 +117,7 @@ function signOff(ctx: Context, cert: Obj): Obj {
   const items = itemsOf(ctx, cert.id);
   if (items.some((i) => !i.decision)) throw badRequest("Every item needs a decision before sign-off.");
   for (const i of items) if (i.decision === "REVOKE") revoke(ctx.store, identityOf(ctx.store, i.identitySummary.id), i.accessSummary.access.type, i.accessSummary.access.id);
-  ctx.collection("/certifications").update(cert, { phase: "SIGNED", signed: now(), completed: true });
+  ctx.collection("/certifications").update(cert, { phase: "SIGNED", signed: ctx.now(), completed: true });
   const c = ctx.collection("/campaigns").get(cert.campaign.id);
   if (c) {
     const done = ctx.collection("/certifications").all().filter((x) => x.campaign.id === c.id && x.completed).length;
@@ -154,7 +154,7 @@ function reassign(ctx: Context): Obj {
   for (const i of moving) i._certificationId = id;
   const people = (certId: string) => new Set(itemsOf(ctx, certId).map((i) => i.identitySummary.id)).size;
   const fresh = ctx.collection("/certifications").put({
-    ...structuredClone(cert), id, reviewer: reviewer(next), decisionsTotal: moving.length, identitiesTotal: people(id), created: now(),
+    ...structuredClone(cert), id, reviewer: reviewer(next), decisionsTotal: moving.length, identitiesTotal: people(id), created: ctx.now(),
     reassignment: { from: { id: cert.id, name: cert.name, type: "CERTIFICATION", reviewer: cert.reviewer }, comment: ctx.body.reason, reassignmentTrailDTOs: [] },
   });
   recount(ctx, fresh);
@@ -183,7 +183,7 @@ export const certificationHandlers: Handlers = {
     const c = campaign(ctx);
     const next = identityOf(ctx.store, ctx.body.reassignTo?.id);
     for (const id of ctx.body.certificationIds ?? []) ctx.collection("/certifications").update(ctx.require("/certifications", id), { reviewer: reviewer(next) });
-    return ctx.collection("/certification-tasks").put({ id: hexId(), type: "ADMIN_REASSIGN", targetType: "CAMPAIGN", targetId: c.id, status: "SUCCESS", errors: [], reassignmentTrailDTOs: [], created: now() });
+    return ctx.collection("/certification-tasks").put({ id: hexId(), type: "ADMIN_REASSIGN", targetType: "CAMPAIGN", targetId: c.id, status: "SUCCESS", errors: [], reassignmentTrailDTOs: [], created: ctx.now() });
   },
   "POST /campaigns/delete": (ctx) => {
     for (const id of ctx.body.ids ?? []) {

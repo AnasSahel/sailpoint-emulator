@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "Aggregation is slow",
+  "version": "1.0.0",
+  "description": "Every aggregation gets stuck at 40% for 30 minutes, then finishes",
+  "effects": [
+    { "type": "aggregation", "outcome": "stall", "atPercent": 40, "seconds": 1800 }
+  ]
+}

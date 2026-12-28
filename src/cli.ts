@@ -19,6 +19,7 @@ Usage: sailpoint-emulator [options]
       --org <name>          Tenant name (default: the company's)
       --data <file>         Keep state in this JSON file between runs
       --empty               Start without a company: no people, no access
+      --job-seconds <n>     How long aggregations, exports and imports take (default 0, at once)
       --rate-limit <n>      Answer 429 after n requests in 10 seconds (SailPoint allows 100)
       --enforce-experimental  Require the X-SailPoint-Experimental header, as SailPoint does
       --tls-key <file>      Serve HTTPS with this key...
@@ -42,7 +43,7 @@ function options() {
     return parseArgs({
       options: {
         port: { type: "string", short: "p", default: process.env.PORT ?? "8080" }, host: { type: "string", default: process.env.HOST ?? "127.0.0.1" }, company: { type: "string" }, org: { type: "string" }, incident: { type: "string", multiple: true, default: [] }, data: { type: "string" }, empty: { type: "boolean", default: false },
-        "rate-limit": { type: "string", default: "0" }, "enforce-experimental": { type: "boolean", default: false }, "tls-key": { type: "string" }, "tls-cert": { type: "string" }, quiet: { type: "boolean", short: "q", default: false }, help: { type: "boolean", short: "h", default: false },
+        "job-seconds": { type: "string", default: "0" }, "rate-limit": { type: "string", default: "0" }, "enforce-experimental": { type: "boolean", default: false }, "tls-key": { type: "string" }, "tls-cert": { type: "string" }, quiet: { type: "boolean", short: "q", default: false }, help: { type: "boolean", short: "h", default: false },
       },
     }).values;
   } catch (error) {
@@ -69,7 +70,7 @@ function start(config: Partial<Config>): Emulator {
   }
 }
 
-const emulator = start({ ...(args.company !== undefined && { company: args.company }), ...(args.org !== undefined && { org: args.org }), dataFile: args.data, empty: args.empty, incidents: args.incident, rateLimit: integer("rate-limit", args["rate-limit"]), enforceExperimental: args["enforce-experimental"] });
+const emulator = start({ ...(args.company !== undefined && { company: args.company }), ...(args.org !== undefined && { org: args.org }), dataFile: args.data, empty: args.empty, incidents: args.incident, jobSeconds: integer("job-seconds", args["job-seconds"]), rateLimit: integer("rate-limit", args["rate-limit"]), enforceExperimental: args["enforce-experimental"] });
 const server = createServer(emulator, { tls: key && cert ? { key: readFileSync(key), cert: readFileSync(cert) } : undefined, log: args.quiet ? undefined : (line) => console.log(line) });
 
 server.on("error", (error: NodeJS.ErrnoException) => fail(error.code === "EADDRINUSE" ? `Port ${args.port} is in use. Pick another with --port.` : error.message));

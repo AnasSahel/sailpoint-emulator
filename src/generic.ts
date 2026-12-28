@@ -4,7 +4,7 @@ import { badRequest, notFound, unsupported } from "./errors.ts";
 import { applyPatch } from "./patch.ts";
 import type { Router } from "./router.ts";
 import type { Schemas } from "./schema.ts";
-import { type Obj, hexId, now, uuid } from "./store.ts";
+import { type Obj, hexId, uuid } from "./store.ts";
 
 export type Fidelity = "stateful" | "sample";
 
@@ -113,8 +113,8 @@ export class GenericEngine {
       const example = node?.properties?.id === undefined ? "" : String(this.#schemas.get(node.properties.id).example ?? "");
       item.id = example.includes("-") ? uuid() : hexId();
     }
-    if (has("created")) item.created = now();
-    if (has("modified")) item.modified = item.created ?? now();
+    if (has("created")) item.created = ctx.now();
+    if (has("modified")) item.modified = item.created ?? ctx.now();
     if (typeof item.name === "string" && !has("id") && items.get(item.name)) throw badRequest(`"${item.name}" already exists.`);
     return items.put(schema === undefined ? item : { ...item, ...this.#schemas.shape(schema, item) });
   }

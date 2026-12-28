@@ -75,7 +75,7 @@ function tokenize(query: string): Token[] {
   return tokens;
 }
 
-export function parseQuery(query: string, fields?: string[]): Matcher {
+export function parseQuery(query: string, time: number, fields?: string[]): Matcher {
   const tokens = tokenize(query);
   let at = 0;
   const or = (): Matcher => {
@@ -119,7 +119,7 @@ export function parseQuery(query: string, fields?: string[]): Matcher {
       }
       case "term":
         at++;
-        return term(token.field, token.value, fields);
+        return term(token.field, token.value, time, fields);
       default:
         throw badRequest(`Invalid search query: ${query}`);
     }
@@ -139,20 +139,20 @@ function everything(value: Json, depth = 0): Json[] {
   return Object.values(value).flatMap((v) => everything(v, depth + 1));
 }
 
-function term(field: string | undefined, value: Value, fields?: string[]): Matcher {
+function term(field: string | undefined, value: Value, time: number, fields?: string[]): Matcher {
   if (field === "_exists_" && value.type !== "range" && value.type !== "regex") return (doc) => values(doc, value.text).some((v) => v !== null && v !== "");
   if (!field && value.type === "word" && value.text === "*") return () => true;
   const exact = field?.endsWith(".exact") ?? false;
   const name = exact ? field!.slice(0, -6) : field;
-  const test = tester(value, exact);
+  const test = tester(value, exact, time);
   if (name) return (doc) => values(doc, name).some(test);
   if (fields?.length) return (doc) => fields.some((f) => values(doc, f).some(test));
   return (doc) => everything(doc).some(test);
 }
 
-function tester(value: Value, exact: boolean): (v: Json) => boolean {
+function tester(value: Value, exact: boolean, time: number): (v: Json) => boolean {
   if (value.type === "range") {
-    const bound = (s: string | undefined) => (s?.startsWith("now") ? dateMath(new Date(), s).toISOString() : s);
+    const bound = (s: string | undefined) => (s?.startsWith("now") ? dateMath(new Date(time), s).toISOString() : s);
     const [from, to] = [bound(value.from), bound(value.to)];
     return (v) => {
       if (v === null || v === undefined) return false;
@@ -187,12 +187,12 @@ function tester(value: Value, exact: boolean): (v: Json) => boolean {
 }
 
 /** The parts of the Elasticsearch query DSL that people send with `queryType: DSL`. */
-export function dslMatcher(dsl: Json): Matcher {
+export function dslMatcher(dsl: Json, time: number): Matcher {
   const entries = Object.entries<Json>(dsl ?? {});
   if (entries.length !== 1) throw badRequest("queryDsl must hold exactly one query.");
   const [kind, spec] = entries[0]!;
   const one = (): [string, Json] => Object.entries<Json>(spec)[0]!;
-  const list = (v: Json): Matcher[] => ([] as Json[]).concat(v ?? []).map(dslMatcher);
+  const list = (v: Json): Matcher[] => ([] as Json[]).concat(v ?? []).map((q) => dslMatcher(q, time));
   const literal = (v: Json, key: string) => (v !== null && typeof v === "object" ? (v.value ?? v[key]) : v);
   switch (kind) {
     case "match_all":
@@ -202,7 +202,7 @@ export function dslMatcher(dsl: Json): Matcher {
     case "term": {
       const [field, v] = one();
       const text = String(literal(v, "query"));
-      const tests = (kind === "match" ? text.split(/\s+/) : [text]).map((t) => tester({ type: "phrase", text: t }, false));
+      const tests = (kind === "match" ? text.split(/\s+/) : [text]).map((t) => tester({ type: "phrase", text: t }, false, time));
       return (doc) => values(doc, field.replace(/\.exact$/, "")).some((x) => tests.some((test) => test(x)));
     }
     case "terms": {
@@ -213,19 +213,19 @@ export function dslMatcher(dsl: Json): Matcher {
     case "wildcard": {
       const [field, v] = one();
       const text = String(literal(v, "wildcard")) + (kind === "prefix" ? "*" : "");
-      return term(field.replace(/\.exact$/, ""), { type: "word", text });
+      return term(field.replace(/\.exact$/, ""), { type: "word", text }, time);
     }
     case "exists":
       return (doc) => values(doc, spec.field).some((v) => v !== null);
     case "range": {
       const [field, r] = one();
       const [from, to] = [r.gte ?? r.gt, r.lte ?? r.lt];
-      return term(field, { type: "range", ...(from !== undefined && { from: String(from) }), ...(to !== undefined && { to: String(to) }), open: r.gt !== undefined, openEnd: r.lt !== undefined });
+      return term(field, { type: "range", ...(from !== undefined && { from: String(from) }), ...(to !== undefined && { to: String(to) }), open: r.gt !== undefined, openEnd: r.lt !== undefined }, time);
     }
     case "query_string":
-      return parseQuery(spec.query, spec.fields);
+      return parseQuery(spec.query, time, spec.fields);
     case "nested":
-      return (doc) => ([] as Obj[]).concat(doc[spec.path] ?? []).some((child) => dslMatcher(spec.query)({ ...child, [spec.path]: child }));
+      return (doc) => ([] as Obj[]).concat(doc[spec.path] ?? []).some((child) => dslMatcher(spec.query, time)({ ...child, [spec.path]: child }));
     case "bool": {
       const [must, should, not] = [[...list(spec.must), ...list(spec.filter)], list(spec.should), list(spec.must_not)];
       return (doc) => must.every((m) => m(doc)) && !not.some((m) => m(doc)) && (!should.length || must.length > 0 || should.some((m) => m(doc)));
@@ -236,28 +236,28 @@ export function dslMatcher(dsl: Json): Matcher {
 }
 
 /** Builds the matcher for a whole search request body. */
-export function searchMatcher(body: Obj): Matcher {
+export function searchMatcher(body: Obj, time: number): Matcher {
   const matchers: Matcher[] = [];
   const type = body.queryType ?? "SAILPOINT";
-  if (type === "DSL") matchers.push(dslMatcher(body.queryDsl));
+  if (type === "DSL") matchers.push(dslMatcher(body.queryDsl, time));
   else if (type === "TEXT") {
     const { terms = [], fields = [], matchAny = false, contains = false } = body.textQuery ?? {};
     const one = (t: string): Matcher => (doc) =>
-      (fields as string[]).some((f) => values(doc, f).some((v) => (contains ? String(v).toLowerCase().includes(t.toLowerCase()) : tester({ type: "phrase", text: t }, false)(v))));
+      (fields as string[]).some((f) => values(doc, f).some((v) => (contains ? String(v).toLowerCase().includes(t.toLowerCase()) : tester({ type: "phrase", text: t }, false, time)(v))));
     const all = (terms as string[]).map(one);
     matchers.push((doc) => (matchAny ? all.some((m) => m(doc)) : all.every((m) => m(doc))));
   } else if (type === "TYPEAHEAD") {
     const { query = "", field = "name", nestedType } = body.typeAheadQuery ?? {};
     const path = nestedType && !field.startsWith(`${nestedType}.`) ? `${nestedType}.${field}` : field;
     matchers.push((doc) => values(doc, path).some((v) => String(v).toLowerCase().split(/\s+/).some((w) => w.startsWith(query.toLowerCase())) || String(v).toLowerCase().startsWith(query.toLowerCase())));
-  } else matchers.push(parseQuery(body.query?.query ?? "*", body.query?.fields));
+  } else matchers.push(parseQuery(body.query?.query ?? "*", time, body.query?.fields));
 
   for (const [field, filter] of Object.entries<Json>(body.filters ?? {})) {
     let test: Matcher;
     if (filter.type === "EXISTS") test = (doc) => values(doc, field).some((v) => v !== null);
     else if (filter.type === "RANGE") {
       const { lower, upper } = filter.range ?? {};
-      test = term(field, { type: "range", ...(lower && { from: String(lower.value) }), ...(upper && { to: String(upper.value) }), open: lower?.inclusive === false, openEnd: upper?.inclusive === false });
+      test = term(field, { type: "range", ...(lower && { from: String(lower.value) }), ...(upper && { to: String(upper.value) }), open: lower?.inclusive === false, openEnd: upper?.inclusive === false }, time);
     } else test = (doc) => values(doc, field).some((v) => (filter.terms ?? []).some((t: Json) => String(t).toLowerCase() === String(v).toLowerCase()));
     matchers.push(filter.exclude ? (doc) => !test(doc) : test);
   }
@@ -265,8 +265,8 @@ export function searchMatcher(body: Obj): Matcher {
 }
 
 /** Runs SailPoint aggregations (`bucket`, `metric`, `filter`, `nested`) or their DSL counterparts. */
-export function aggregate(body: Obj, docs: Obj[]): Json {
-  return body.aggregationsDsl || body.aggregationType === "DSL" ? dslAggregations(body.aggregationsDsl ?? {}, docs) : sailpointAggregation(body.aggregations ?? {}, docs);
+export function aggregate(body: Obj, docs: Obj[], time: number): Json {
+  return body.aggregationsDsl || body.aggregationType === "DSL" ? dslAggregations(body.aggregationsDsl ?? {}, docs, time) : sailpointAggregation(body.aggregations ?? {}, docs);
 }
 
 const unique = (docs: Obj[], field: string) => new Set(docs.flatMap((d) => values(d, field)).map(String)).size;
@@ -322,11 +322,11 @@ function sailpointAggregation(spec: Obj, docs: Obj[]): Json {
   return sub ? sub(docs) : {};
 }
 
-function dslAggregations(spec: Obj, docs: Obj[]): Json {
+function dslAggregations(spec: Obj, docs: Obj[], time: number): Json {
   return Object.fromEntries(
     Object.entries<Obj>(spec).map(([name, agg]) => {
       const nested = agg.aggs ?? agg.aggregations;
-      const sub = nested ? (d: Obj[]) => dslAggregations(nested, d) : undefined;
+      const sub = nested ? (d: Obj[]) => dslAggregations(nested, d, time) : undefined;
       const kind = Object.keys(agg).find((k) => k !== "aggs" && k !== "aggregations");
       const options = agg[kind ?? ""] ?? {};
       switch (kind) {
@@ -342,7 +342,7 @@ function dslAggregations(spec: Obj, docs: Obj[]): Json {
         case "max":
           return [name, { value: metric(docs, kind.toUpperCase(), options.field) }];
         case "filter": {
-          const kept = docs.filter(dslMatcher(options));
+          const kept = docs.filter(dslMatcher(options, time));
           return [name, { doc_count: kept.length, ...sub?.(kept) }];
         }
         case "nested": {

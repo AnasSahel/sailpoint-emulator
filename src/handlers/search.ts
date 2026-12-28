@@ -71,7 +71,7 @@ function find(ctx: Context): Obj[] {
   const body = ctx.body ?? {};
   const indices: string[] = body.indices?.length ? body.indices : Object.keys(TYPES);
   if (indices.includes("*")) indices.splice(0, indices.length, ...Object.keys(TYPES));
-  const matches: Matcher = searchMatcher(body);
+  const matches: Matcher = searchMatcher(body, ctx.store.clock.time);
   return indices.flatMap((index) => documents(ctx.emulator, index).filter(matches));
 }
 
@@ -127,7 +127,7 @@ export const searchHandlers: Handlers = {
   "POST /search/aggregate": (ctx) => {
     const docs = find(ctx);
     if (ctx.query.get("count") === "true") ctx.headers["X-Total-Count"] = String(docs.length);
-    return { aggregations: aggregate(ctx.body, docs), hits: present(ctx, docs) };
+    return { aggregations: aggregate(ctx.body, docs, ctx.store.clock.time), hits: present(ctx, docs) };
   },
   "GET /search/{}/{}": (ctx) => {
     const [index, id] = ctx.params as [string, string];

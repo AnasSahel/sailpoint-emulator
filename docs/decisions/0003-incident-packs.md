@@ -15,7 +15,7 @@ The emulator always worked, so developers and AI agents could not test retries a
 - What is on lives in the tenant state, so it is saved and restored with it.
 - A request can name an incident, but never a file path. Otherwise anyone who reaches the port could make the emulator read files.
 - Testing a source connection now answers from the simulated state of the source, where it used to be a 501 (decision 1).
-- A stalled aggregation never ends. One that ends after some time needs the controllable clock, which comes next.
+- A stalled aggregation never ends. One that ends after some time needs the controllable clock, which comes next. Since [decision 4](0004-controllable-clock.md) it can.
 
 ## Consequences
 

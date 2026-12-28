@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { AddressInfo } from "node:net";
 import { DEFAULT_CLIENT_ID, DEFAULT_CLIENT_SECRET } from "../src/auth.ts";
+import type { Upload } from "../src/context.ts";
 import { type Config, Emulator } from "../src/emulator.ts";
 import { createServer } from "../src/server.ts";
 import type { Json } from "../src/schema.ts";
@@ -14,9 +15,9 @@ export function tenant(config: Partial<Config> = {}) {
   const emulator = new Emulator(config);
   const login = (id: string = DEFAULT_CLIENT_ID, secret: string = DEFAULT_CLIENT_SECRET) => `Bearer ${emulator.auth.token({ grant_type: "client_credentials", client_id: id, client_secret: secret }).access_token}`;
   let authorization = login();
-  const raw = (method: string, url: string, body?: Json) => {
+  const raw = (method: string, url: string, body?: Json, files?: Record<string, Upload>) => {
     const { pathname, searchParams } = new URL(url, "http://emulator");
-    return emulator.handle({ method, pathname, query: searchParams, headers: { authorization }, body });
+    return emulator.handle({ method, pathname, query: searchParams, headers: { authorization }, body, ...(files && { files }) });
   };
   /** Calls the API and expects success. */
   const api = (method: string, url: string, body?: Json): Json => {

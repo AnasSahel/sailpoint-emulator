@@ -86,9 +86,27 @@ function incidents(emulator: Emulator, method: string, pathname: string, body: J
   throw notFound(`No such endpoint: ${method} ${pathname}`);
 }
 
+const clockView = ({ store }: Emulator): ApiResponse => json(200, { now: store.now(), frozen: store.clock.frozen });
+
+/** Moves the clock, then does what became due. */
+function setClock(emulator: Emulator, body: Json): ApiResponse {
+  const known = ["advanceSeconds", "frozen"];
+  const fields = typeof body === "object" && body !== null && !Array.isArray(body) ? Object.keys(body) : [];
+  if (!fields.length || fields.some((f) => !known.includes(f))) throw badRequest(`Send a JSON object with one or both of: ${known.join(", ")}.`);
+  const { advanceSeconds, frozen } = body;
+  if (advanceSeconds !== undefined && !(Number.isSafeInteger(advanceSeconds) && advanceSeconds > 0)) throw badRequest("advanceSeconds must be a whole number above 0. The clock only moves forward, and a reset returns to real time.");
+  if (frozen !== undefined && typeof frozen !== "boolean") throw badRequest("frozen must be true or false.");
+  const { clock } = emulator.store;
+  if (advanceSeconds !== undefined && !clock.advance(advanceSeconds * 1000)) throw badRequest("advanceSeconds goes past the year 9998.");
+  if (frozen !== undefined) clock.freeze(frozen);
+  emulator.jobs.settle();
+  return clockView(emulator);
+}
+
 async function route(emulator: Emulator, request: IncomingMessage, url: URL): Promise<ApiResponse> {
   const { body, fields, files } = await readBody(request);
   const method = request.method ?? "GET";
+  emulator.jobs.settle();
   switch (`${method} ${url.pathname}`) {
     case "POST /oauth/token": {
       const basic = /^Basic (.+)$/i.exec(request.headers.authorization ?? "")?.[1];
@@ -104,6 +122,10 @@ async function route(emulator: Emulator, request: IncomingMessage, url: URL): Pr
     case "POST /_emulator/reset":
       emulator.reset();
       return json(200, { status: "reset" });
+    case "GET /_emulator/clock":
+      return clockView(emulator);
+    case "POST /_emulator/clock":
+      return setClock(emulator, body);
     case "GET /_emulator/state":
       return json(200, emulator.store.snapshot());
     case "PUT /_emulator/state":

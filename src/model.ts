@@ -1,7 +1,7 @@
 import type { Emulator } from "./emulator.ts";
 import { badRequest, notFound } from "./errors.ts";
 import type { Json } from "./schema.ts";
-import { type Obj, type Store, hexId, now } from "./store.ts";
+import { type Obj, type Store, hexId } from "./store.ts";
 
 /**
  * The rules that connect resources: who has which access, and what provisioning does to accounts.
@@ -138,7 +138,7 @@ function accountAttributes(store: Store, source: Obj, identity: Obj): Obj {
 }
 
 export function newAccount(store: Store, source: Obj, identity: Obj | undefined, nativeIdentity: string, attributes: Obj, origin: "AGGREGATED" | "PROVISIONED"): Obj {
-  const created = now();
+  const created = store.now();
   const account: Obj = {
     id: hexId(), name: nativeIdentity, created, modified: created, sourceId: source.id, sourceName: source.name,
     connectionType: source.connectionType ?? "direct", isMachine: false, attributes, authoritative: Boolean(source.authoritative),
@@ -187,7 +187,7 @@ export function revoke(store: Store, identity: Obj, type: AccessType, id: string
 /** What identity processing does here: gives everyone the access that their roles stand for. */
 export function processIdentity(store: Store, identity: Obj): void {
   for (const { role } of rolesOf(store, identity)) for (const e of expand(store, "ROLE", role.id)) provision(store, identity, e);
-  identity.lastRefresh = now();
+  identity.lastRefresh = store.now();
 }
 
 export const setAccountDisabled = (emulator: Emulator, account: Obj, disabled: boolean) => {
@@ -226,7 +226,7 @@ export function activity(emulator: Emulator, identityId: string | undefined, typ
   const identity = identityId ? store.collection("/identities").get(identityId) : undefined;
   const requester = store.collection("/identities").get(extra.requesterId ?? adminId);
   const summary = (i: Obj | undefined) => (i ? { id: i.id, name: i.name, identityId: i.id, completed: true } : null);
-  const created = now();
+  const created = store.now();
   const id = hexId();
   const record = store.collection("/account-activities").put({
     id, name: id, created, modified: created, completed: created, completionStatus: "SUCCESS", executionStatus: "COMPLETED", type,
@@ -240,26 +240,44 @@ export function activity(emulator: Emulator, identityId: string | undefined, typ
 
 export function event(emulator: Emulator, e: { type: string; action: string; operation: string; name: string; actor?: Obj | undefined; target?: Obj | undefined; attributes?: Obj }): void {
   emulator.store.collection("/_events").put({
-    id: hexId(), created: now(), synced: now(), stack: "emulator", type: e.type, action: e.action, operation: e.operation, name: e.name,
+    id: hexId(), created: emulator.store.now(), synced: emulator.store.now(), stack: "emulator", type: e.type, action: e.action, operation: e.operation, name: e.name,
     technicalName: `${e.action.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}_PASSED`, status: "PASSED", objects: ["IDENTITY"],
     actor: { name: e.actor?.alias ?? "System" }, target: { name: e.target?.alias ?? e.target?.name ?? "" }, attributes: e.attributes ?? {}, trackingNumber: hexId(),
   });
 }
 
-/** A background job. The emulator does the work at once, so tasks are born complete, unless an incident stops them at `percent`. */
-export function task(emulator: Emulator, name: string, target: Obj | undefined, options: { attributes?: Obj; messages?: string[]; status?: "SUCCESS" | "WARNING" | "ERROR" | "TERMINATED" | "UNFINISHED"; percent?: number } = {}): Obj {
-  const at = now();
-  const unfinished = options.status === "UNFINISHED";
-  const messages = (options.messages ?? []).map((text) => ({
-    type: options.status === "ERROR" || options.status === "TERMINATED" ? "ERROR" : options.status === "WARNING" ? "WARN" : "INFO",
-    localizedText: { locale: "en-US", message: text }, key: text, parameters: [],
-  }));
+export type TaskEnd = "SUCCESS" | "WARNING" | "ERROR" | "TERMINATED";
+
+/** A background job that finishes at once. */
+export function task(emulator: Emulator, name: string, target: Obj | undefined): Obj {
+  const started = startTask(emulator, name, target);
+  reportTask(emulator, started, { status: "SUCCESS" });
+  return started;
+}
+
+/** The record of a background job that is still to be done. `reportTask` tells how it goes. */
+export function startTask(emulator: Emulator, name: string, target: Obj | undefined, attributes: Obj = {}): Obj {
+  const at = emulator.store.now();
   return emulator.store.collection("/task-status").put({
     id: hexId(), type: "QUARTZ", uniqueName: `${name} ${at}`, description: name, parentName: null, launcher: "slpt.admin",
     target: target ? { id: target.id, type: target.connector ? "APPLICATION" : "IDENTITY", name: target.name } : null,
-    created: at, modified: at, launched: at, completed: unfinished ? null : at, completionStatus: unfinished ? null : (options.status ?? "SUCCESS"), messages, returns: [],
-    attributes: options.attributes ?? {}, progress: unfinished ? "Started" : "Completed", percentComplete: options.percent ?? 100,
+    created: at, modified: at, launched: at, completed: null, completionStatus: null, messages: [], returns: [], attributes, progress: "Started", percentComplete: 0,
     taskDefinitionSummary: { id: hexId(), uniqueName: name, description: name, parentName: name, executor: "emulator", arguments: {} },
+  });
+}
+
+/** Notes how far a task is, or with a `status`, that it ended there. */
+export function reportTask(emulator: Emulator, task: Obj, report: { status?: TaskEnd | undefined; percent?: number; messages?: string[]; attributes?: Obj }): void {
+  const { status, percent = 100, messages, attributes } = report;
+  emulator.store.collection("/task-status").update(task, {
+    percentComplete: percent, ...(attributes && { attributes }),
+    ...(status && { completed: emulator.store.now(), completionStatus: status, progress: "Completed" }),
+    ...(messages && {
+      messages: messages.map((text) => ({
+        type: status === "ERROR" || status === "TERMINATED" ? "ERROR" : status === "WARNING" ? "WARN" : "INFO",
+        localizedText: { locale: "en-US", message: text }, key: text, parameters: [],
+      })),
+    }),
   });
 }
 

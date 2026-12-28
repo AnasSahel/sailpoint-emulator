@@ -37,8 +37,11 @@ A request goes through `server.ts` (HTTP), `emulator.ts` (login, routing, checks
 | `src/incidents.ts` | Reads and checks incidents, and tells the rest of the emulator what goes wrong now |
 | `src/pack.ts`, `src/seed.ts` | Reads and checks a company folder, and turns it into tenant state |
 | `src/store.ts` | State |
+| `src/clock.ts` | The tenant's time |
+| `src/jobs.ts` | Work that is due later. `jobKinds` in `src/handlers/index.ts` lists what can take time |
 | `test/pack.test.ts` | Company folders. Acme must equal `test/fixtures/acme-state.json` |
 | `test/incidents.test.ts` | Every kind of incident, on, off and reset |
+| `test/clock.test.ts` | The clock, and jobs that take time |
 | `test/contract.test.ts` | Calls every operation and checks each successful answer against its schema |
 | `test/tenant.test.ts` | The business rules |
 | `test/clients/` | The real CLI and SDKs |
@@ -47,6 +50,8 @@ Good to know:
 
 - Node runs the TypeScript directly. Use only erasable syntax (no enums or parameter properties) and `.ts` in imports.
 - Stored fields that start with `_` are internal and never reach a client.
+- What a client sees is dated with `ctx.now()` or `store.now()`, never `Date.now()`. Only tokens, the rate limit and incident delays use real time.
+- Nothing runs in the background. `jobs.settle()` does what is due before each request.
 - A handler returns one object for all versions. Shaping drops what a version does not know, so a field missing from an answer is often a wrong name.
 
 ## Working rules

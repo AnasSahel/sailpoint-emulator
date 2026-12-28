@@ -1,7 +1,7 @@
 import { type Context, type Handlers } from "../context.ts";
 import { badRequest } from "../errors.ts";
 import { accessProfilesOf, accountsOf, entitlementsOf, identityOf, identityState, processIdentity, ref, rolesOf, setLifecycleState, task } from "../model.ts";
-import { type Obj, now } from "../store.ts";
+import { type Obj } from "../store.ts";
 import { evaluate } from "../transforms.ts";
 
 const FIELDS = {
@@ -74,7 +74,7 @@ export function refresh(ctx: Context, identity: Obj): void {
       identity.attributes[mapping.identityAttributeName] = evaluate(mapping.transformDefinition, { store, identity });
     } catch (error) {
       identity.processingState = "ERROR";
-      identity.processingDetails = { date: now(), stage: "Identity Refresh", retryCount: 0, stackTrace: null, message: `${mapping.identityAttributeName}: ${(error as Error).message}` };
+      identity.processingDetails = { date: ctx.now(), stage: "Identity Refresh", retryCount: 0, stackTrace: null, message: `${mapping.identityAttributeName}: ${(error as Error).message}` };
     }
   }
   identity.name = identity.attributes.displayName ?? identity.name;
@@ -139,7 +139,7 @@ export const identityHandlers: Handlers = {
   "GET /historical-identities/{}": (ctx) => {
     const identity = target(ctx);
     const counts = Object.groupBy(accessItems(ctx, identity), (i) => i.accessType);
-    return { ...historical(identity), snapshot: now(), attributes: identity.attributes, accessItemCount: Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, v!.length])), jobTitle: identity.attributes.title ?? null };
+    return { ...historical(identity), snapshot: ctx.now(), attributes: identity.attributes, accessItemCount: Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, v!.length])), jobTitle: identity.attributes.title ?? null };
   },
   "GET /historical-identities/{}/access-items": (ctx) => {
     const type = ctx.query.get("type");

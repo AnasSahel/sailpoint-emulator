@@ -145,13 +145,13 @@ export function evaluate(transform: Json, scope: TransformScope, source?: Json, 
       return map((v) => formatDate(parseDate(v, a.inputFormat), a.outputFormat));
     case "dateMath": {
       const expression = String(need("expression"));
-      const base = expression.trim().startsWith("now") ? new Date() : parseDate(text() ?? "");
+      const base = expression.trim().startsWith("now") ? new Date(scope.store.clock.time) : parseDate(text() ?? "");
       return formatDate(dateMath(base, expression, String(a.roundUp) === "true"), "yyyy-MM-dd'T'HH:mm'Z'");
     }
     case "dateCompare": {
       const date = (name: string) => {
         const value = arg(name) ?? need(name);
-        return value === "now" ? Date.now() : parseDate(String(value)).getTime();
+        return value === "now" ? scope.store.clock.time : parseDate(String(value)).getTime();
       };
       const [first, second] = [date("firstDate"), date("secondDate")];
       const tests: Record<string, boolean> = { LT: first < second, LTE: first <= second, GT: first > second, GTE: first >= second };

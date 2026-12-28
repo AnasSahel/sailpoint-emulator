@@ -73,6 +73,11 @@ export class Context implements ContextInit {
     return this.emulator.store;
   }
 
+  /** The tenant's time. Never use `Date.now()` for what a client sees. */
+  now(): string {
+    return this.store.now();
+  }
+
   collection(path: string): Collection {
     return this.store.collection(path);
   }
