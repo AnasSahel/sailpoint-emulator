@@ -1,0 +1,69 @@
+# SailPoint emulator
+
+An unofficial local emulator of SailPoint's human identity product (Human Fabric, formerly Identity Security Cloud). The official SDKs and the `sail` CLI use it instead of a tenant. Not IdentityIQ.
+
+## Commands
+
+```sh
+npm install
+npm start                   # http://127.0.0.1:8080, options with: node src/cli.ts --help
+npm run typecheck
+npm test                    # under 5 seconds
+node --test --test-name-pattern="leaver" test/tenant.test.ts   # one test
+npm run build               # to dist/
+npm run coverage            # operations with real rules, plain storage, samples or no support
+npm run test:sail           # real sail CLI. SAIL=/path/to/sail if it is not on the PATH
+npm run test:python         # real Python SDK. PYTHON=/path/to/python for a virtualenv
+npm run test:go             # real Go SDK
+npm run update-spec         # rebuild spec/catalog.json.gz from sailpoint-oss/api-specs
+```
+
+There is no lint command yet.
+
+## Structure
+
+A request goes through `server.ts` (HTTP), `emulator.ts` (login, routing, checks), then a handler or the generic engine, and `schema.ts` shapes the answer.
+
+| Path | Holds |
+|---|---|
+| `spec/catalog.json.gz` | Every operation and schema in SailPoint's public specs. Generated, do not edit |
+| `src/router.ts` | Maps all API versions to one route: `/v3/roles/{id}` and `/roles/v1/{id}` are both `/roles/{}` |
+| `src/handlers/` | Operations with rules, one function per `"METHOD /route"`. `index.ts` also lists the ones with fixed answers |
+| `src/generic.ts` | All other operations, served from the spec alone. `kind()` decides between storage, sample and not supported |
+| `src/model.ts` | Identity rules that handlers share: who has which access, grant, revoke, lifecycle |
+| `src/search.ts`, `src/transforms.ts`, `src/filter.ts` | SailPoint's query, transform and filter languages |
+| `src/store.ts`, `src/seed.ts` | State, and the demo company Acme |
+| `test/contract.test.ts` | Calls every operation and checks each successful answer against its schema |
+| `test/tenant.test.ts` | The business rules |
+| `test/clients/` | The real CLI and SDKs |
+
+Good to know:
+
+- Node runs the TypeScript directly. Use only erasable syntax (no enums or parameter properties) and `.ts` in imports.
+- Stored fields that start with `_` are internal and never reach a client.
+- A handler returns one object for all versions. Shaping drops what a version does not know, so a field missing from an answer is often a wrong name.
+
+## Working rules
+
+**Design**
+- Aim for a small core (state, clock, events, reset) that knows nothing about endpoints, companies or incidents. The rest becomes versioned packs that can be combined. The code is not there yet, so move it that way and not further off.
+- Prefer configuration to code. A new company or incident should need no code.
+- Do not build an extension point until two real cases need it.
+- Choose fidelity per capability: static, stateful or simulated. Unsupported calls must fail clearly and never fake success. In practice: a write with no real effect answers 501 (`unsupported()` in `src/errors.ts`), and only reads may answer with a sample.
+
+**Sources**
+- Use SailPoint's public specs and developer documentation, or the source code of its own clients. Never invent behaviour: record unknowns in `docs/known-gaps.md` (create it with the first entry).
+- Do not use AnasSahel/emulators as a model unless Anas asks.
+
+**Work**
+- Show Anas a short plan first. Then one capability per draft pull request, with tests.
+- Name the user and the situation that each feature serves.
+- Record major choices in `docs/decisions/`, numbered like `0001-unsupported-writes-fail.md`.
+- Done means that build, lint and tests pass, with the output shown. Run the client tests too when an API answer changes.
+- When the coverage changes, update the table in the README. A test compares them.
+
+**Limits**
+- The repository is public: synthetic data only, no secrets and no client names.
+- Never call a real tenant.
+- Bind to 127.0.0.1 by default, and publish Docker ports on 127.0.0.1. A hosted mode needs real access control first.
+- Ask Anas before merging, publishing or adding a dependency.
