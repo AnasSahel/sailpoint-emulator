@@ -28,11 +28,21 @@ function dropVersion(segments: string[]): string[] {
   return at < 0 ? segments : segments.toSpliced(at, 1);
 }
 
+const blank = (segments: string[]) => `/${segments.map((s) => (isParam(s) ? "{}" : s)).join("/")}`;
+
+/** `/roles/{id}` becomes `/roles/{}`. */
+export const blankPath = (path: string) => blank(path.split("/").slice(1));
+
+/** Removes the version from a path that someone wrote: `/v3/roles` and `/roles/v1` become `/roles`. */
+export function unversioned(path: string): string {
+  const segments = path.split("/").slice(1);
+  return `/${(PREFIXES.has(segments[0]!) ? segments.slice(1) : dropVersion(segments)).join("/")}`;
+}
+
 /** `/roles/v1/{id}` and `/v3/roles/{id}` are the same resource. This gives both the name `/roles/{}`. */
 export function routeOf(op: Pick<Operation, "version" | "path">): string {
   const parts = op.path.split("/").slice(1);
-  const segments = op.version === "root" ? dropVersion(parts) : parts;
-  return `/${segments.map((s) => (isParam(s) ? "{}" : s)).join("/")}`;
+  return blank(op.version === "root" ? dropVersion(parts) : parts);
 }
 
 export class Router {

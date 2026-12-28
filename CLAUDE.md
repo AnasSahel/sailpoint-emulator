@@ -15,6 +15,7 @@ npm run coverage            # operations with real rules, plain storage, samples
 npm run test:sail           # real sail CLI. SAIL=/path/to/sail if it is not on the PATH
 npm run test:python         # real Python SDK. PYTHON=/path/to/python for a virtualenv
 npm run test:go             # real Go SDK
+npm run test:library        # packs the emulator, installs it in an empty project and uses it there
 npm run update-spec         # rebuild spec/catalog.json.gz from sailpoint-oss/api-specs
 ```
 
@@ -27,6 +28,9 @@ A request goes through `server.ts` (HTTP), `emulator.ts` (login, routing, checks
 | Path | Holds |
 |---|---|
 | `spec/catalog.json.gz` | Every operation and schema in SailPoint's public specs. Generated, do not edit |
+| `src/index.ts` | What programs that import the emulator can use. Everything else is private |
+| `src/start.ts` | Starts a tenant with its HTTP server. The library, the command line and the tests all use it |
+| `src/custom.ts` | Handlers from outside: checks their names, and runs them around the built-in ones |
 | `src/router.ts` | Maps all API versions to one route: `/v3/roles/{id}` and `/roles/v1/{id}` are both `/roles/{}` |
 | `src/handlers/` | Operations with rules, one function per `"METHOD /route"`. `index.ts` also lists the ones with fixed answers |
 | `src/generic.ts` | All other operations, served from the spec alone. `kind()` decides between storage, sample and not supported |
@@ -44,7 +48,8 @@ A request goes through `server.ts` (HTTP), `emulator.ts` (login, routing, checks
 | `test/clock.test.ts` | The clock, and jobs that take time |
 | `test/contract.test.ts` | Calls every operation and checks each successful answer against its schema |
 | `test/tenant.test.ts` | The business rules |
-| `test/clients/` | The real CLI and SDKs |
+| `test/library.test.ts` | The library and custom handlers |
+| `test/clients/` | The real CLI and SDKs, and a project of its own that installs the emulator |
 
 Good to know:
 

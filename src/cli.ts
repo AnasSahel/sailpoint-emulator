@@ -1,12 +1,9 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
-import type { AddressInfo } from "node:net";
 import { parseArgs } from "node:util";
-import { DEFAULT_CLIENT_ID, DEFAULT_CLIENT_SECRET } from "./auth.ts";
-import { type Config, Emulator } from "./emulator.ts";
 import { bundledIncidents } from "./incidents.ts";
 import { DEFAULT_COMPANY, PackError, bundledCompanies } from "./pack.ts";
-import { createServer } from "./server.ts";
+import { startEmulator } from "./start.ts";
 
 const HELP = `Emulates a SailPoint Identity Security Cloud tenant on your machine.
 
@@ -61,37 +58,25 @@ if (Boolean(key) !== Boolean(cert)) fail("--tls-key and --tls-cert go together."
 
 if (args.empty && args.company) fail("--empty and --company do not go together.");
 
-function start(config: Partial<Config>): Emulator {
-  try {
-    return new Emulator(config);
-  } catch (error) {
-    if (error instanceof PackError) return fail(error.message);
-    throw error;
-  }
-}
-
-const emulator = start({ ...(args.company !== undefined && { company: args.company }), ...(args.org !== undefined && { org: args.org }), dataFile: args.data, empty: args.empty, incidents: args.incident, jobSeconds: integer("job-seconds", args["job-seconds"]), rateLimit: integer("rate-limit", args["rate-limit"]), enforceExperimental: args["enforce-experimental"] });
-const server = createServer(emulator, { tls: key && cert ? { key: readFileSync(key), cert: readFileSync(cert) } : undefined, log: args.quiet ? undefined : (line) => console.log(line) });
-
-server.on("error", (error: NodeJS.ErrnoException) => fail(error.code === "EADDRINUSE" ? `Port ${args.port} is in use. Pick another with --port.` : error.message));
-server.listen(integer("port", args.port), args.host, () => {
-  const { port } = server.address() as AddressInfo;
-  const host = ["127.0.0.1", "0.0.0.0", "::"].includes(args.host) ? "localhost" : args.host;
-  const incidents = emulator.incidents.list();
-  console.log(`SailPoint emulator: tenant "${emulator.config.org}"${emulator.pack ? `, company ${emulator.pack.name} ${emulator.pack.version},` : ""} is ready. Point the sail CLI or an SDK at it with:
-
-  export SAIL_BASE_URL=${key ? "https" : "http"}://${host}:${port}
-  export SAIL_CLIENT_ID=${DEFAULT_CLIENT_ID}
-  export SAIL_CLIENT_SECRET=${DEFAULT_CLIENT_SECRET}
-${incidents.length ? `
-Broken on purpose: ${incidents.map((i) => i.id).join(", ")}. See GET /_emulator/incidents.
-` : ""}`);
+const port = integer("port", args.port);
+const tenant = await startEmulator({
+  port, host: args.host, company: args.company, org: args.org, dataFile: args.data, empty: args.empty, incidents: args.incident, jobSeconds: integer("job-seconds", args["job-seconds"]), rateLimit: integer("rate-limit", args["rate-limit"]), enforceExperimental: args["enforce-experimental"],
+  tls: key && cert ? { key: readFileSync(key), cert: readFileSync(cert) } : undefined, log: args.quiet ? undefined : (line) => console.log(line),
+}).catch((error: NodeJS.ErrnoException) => {
+  if (error.code === "EADDRINUSE") return fail(`Port ${port} is in use. Pick another with --port.`);
+  if (error instanceof PackError || error.syscall || error.code === "ERR_SOCKET_BAD_PORT") return fail(error.message);
+  throw error;
 });
 
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.on(signal, () => {
-    emulator.store.flush();
-    server.close(() => process.exit(0));
-    server.closeAllConnections();
-  });
-}
+const { config, pack, incidents } = tenant.emulator;
+const broken = incidents.list();
+console.log(`SailPoint emulator: tenant "${config.org}"${pack ? `, company ${pack.name} ${pack.version},` : ""} is ready. Point the sail CLI or an SDK at it with:
+
+  export SAIL_BASE_URL=${tenant.url}
+  export SAIL_CLIENT_ID=${tenant.clientId}
+  export SAIL_CLIENT_SECRET=${tenant.clientSecret}
+${broken.length ? `
+Broken on purpose: ${broken.map((i) => i.id).join(", ")}. See GET /_emulator/incidents.
+` : ""}`);
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => void tenant.close().then(() => process.exit(0)));

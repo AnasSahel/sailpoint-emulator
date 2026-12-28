@@ -94,12 +94,9 @@ function setClock(emulator: Emulator, body: Json): ApiResponse {
   const fields = typeof body === "object" && body !== null && !Array.isArray(body) ? Object.keys(body) : [];
   if (!fields.length || fields.some((f) => !known.includes(f))) throw badRequest(`Send a JSON object with one or both of: ${known.join(", ")}.`);
   const { advanceSeconds, frozen } = body;
-  if (advanceSeconds !== undefined && !(Number.isSafeInteger(advanceSeconds) && advanceSeconds > 0)) throw badRequest("advanceSeconds must be a whole number above 0. The clock only moves forward, and a reset returns to real time.");
   if (frozen !== undefined && typeof frozen !== "boolean") throw badRequest("frozen must be true or false.");
-  const { clock } = emulator.store;
-  if (advanceSeconds !== undefined && !clock.advance(advanceSeconds * 1000)) throw badRequest("advanceSeconds goes past the year 9998.");
-  if (frozen !== undefined) clock.freeze(frozen);
-  emulator.jobs.settle();
+  if (advanceSeconds !== undefined) emulator.advance(advanceSeconds);
+  if (frozen !== undefined) emulator.store.clock.freeze(frozen);
   return clockView(emulator);
 }
 
