@@ -1,0 +1,26 @@
+[
+  {
+    "id": "6e89ac2e-37fb-47e4-875e-2ed48f09d333",
+    "name": "Remove Diacritical Marks",
+    "type": "decomposeDiacriticalMarks",
+    "attributes": {},
+    "internal": false
+  },
+  {
+    "id": "8ff6286e-a8da-4d5b-81af-03da6397345c",
+    "name": "Country Name to Code",
+    "type": "iso3166",
+    "attributes": { "format": "alpha2" },
+    "internal": false
+  },
+  {
+    "id": "12182de6-d8d9-4a0f-89ac-71d2b6aecc50",
+    "name": "Department Code",
+    "type": "lookup",
+    "attributes": {
+      "table": { "Engineering": "ENG", "Finance": "FIN", "Sales": "SAL", "Human Resources": "HR", "IT": "IT", "default": "GEN" },
+      "input": { "type": "identityAttribute", "attributes": { "name": "department" } }
+    },
+    "internal": false
+  }
+]

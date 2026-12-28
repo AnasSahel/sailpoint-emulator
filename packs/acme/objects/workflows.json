@@ -1,0 +1,30 @@
+[
+  {
+    "name": "New joiner email",
+    "description": "Sends a welcome email when an identity is created",
+    "owner": { "type": "IDENTITY", "name": "tomas.silva" },
+    "creator": { "type": "IDENTITY", "name": "tomas.silva" },
+    "modifiedBy": { "type": "IDENTITY", "name": "tomas.silva" },
+    "enabled": true,
+    "executionCount": 0,
+    "failureCount": 0,
+    "definition": {
+      "start": "Send Email",
+      "steps": {
+        "Send Email": {
+          "actionId": "sp:send-email",
+          "attributes": { "body": "Welcome to Acme", "from": "no-reply@acme.example", "recipientId.$": "$.identity.id", "subject": "Welcome" },
+          "nextStep": "success",
+          "type": "ACTION",
+          "versionNumber": 2
+        },
+        "success": { "type": "success" }
+      }
+    },
+    "trigger": {
+      "type": "EVENT",
+      "displayName": "",
+      "attributes": { "id": "idn:identity-created", "filter.$": "$.attributes[?(@.cloudLifecycleState == 'active')]" }
+    }
+  }
+]

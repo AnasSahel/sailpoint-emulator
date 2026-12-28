@@ -1,0 +1,8 @@
+[
+  {
+    "name": "Generate Username",
+    "type": "AttributeGenerator",
+    "description": "Cloud rule placeholder",
+    "sourceCode": { "version": "1.0", "script": "return identity.getName();" }
+  }
+]

@@ -1,0 +1,27 @@
+[
+  {
+    "id": "b3555665-71f0-454d-87fd-f612d5b2dc27",
+    "name": "Vendors and payments",
+    "description": "Nobody may both create vendors and approve payments",
+    "ownerRef": { "type": "IDENTITY", "name": "lena.fischer" },
+    "creatorRef": null,
+    "secondaryOwnerRefs": [],
+    "allowedControls": [],
+    "level": "HIGH",
+    "externalPolicyReference": null,
+    "policyQuery": "@access(id:${ENTITLEMENT:Create Vendors}) AND @access(id:${ENTITLEMENT:Approve Payments})",
+    "compensatingControls": null,
+    "correctionAdvice": "Remove one of the two",
+    "state": "ENFORCED",
+    "tags": [],
+    "creatorId": "${IDENTITY:lena.fischer}",
+    "modifierId": null,
+    "violationOwnerAssignmentConfig": { "assignmentRule": "MANAGER", "ownerRef": null },
+    "scheduled": false,
+    "type": "CONFLICTING_ACCESS_BASED",
+    "conflictingAccessCriteria": {
+      "leftCriteria": { "name": "Create vendors", "criteriaList": [{ "type": "ENTITLEMENT", "name": "Create Vendors" }] },
+      "rightCriteria": { "name": "Approve payments", "criteriaList": [{ "type": "ENTITLEMENT", "name": "Approve Payments" }] }
+    }
+  }
+]

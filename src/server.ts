@@ -71,7 +71,7 @@ async function route(emulator: Emulator, request: IncomingMessage, url: URL): Pr
     case "GET /oauth/authorize":
       return { status: 302, headers: { Location: emulator.auth.authorize(url.searchParams) } };
     case "GET /_emulator/health":
-      return json(200, { status: "ok", org: emulator.config.org });
+      return json(200, { status: "ok", org: emulator.config.org, company: emulator.pack ? { name: emulator.pack.name, version: emulator.pack.version } : null });
     case "POST /_emulator/reset":
       emulator.reset();
       return json(200, { status: "reset" });

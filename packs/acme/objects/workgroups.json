@@ -1,0 +1,21 @@
+[
+  {
+    "name": "Access Reviewers",
+    "description": "Reviews requests for privileged access",
+    "owner": {
+      "type": "IDENTITY",
+      "name": "tomas.silva",
+      "displayName": "${IDENTITY:tomas.silva|name}",
+      "emailAddress": "${IDENTITY:tomas.silva|emailAddress}"
+    },
+    "memberCount": 3,
+    "connectionCount": 0,
+    "$nested": {
+      "members": [
+        { "type": "IDENTITY", "name": "tomas.silva", "email": "${IDENTITY:tomas.silva|emailAddress}" },
+        { "type": "IDENTITY", "name": "hannah.wolf", "email": "${IDENTITY:hannah.wolf|emailAddress}" },
+        { "type": "IDENTITY", "name": "omar.haddad", "email": "${IDENTITY:omar.haddad|emailAddress}" }
+      ]
+    }
+  }
+]
