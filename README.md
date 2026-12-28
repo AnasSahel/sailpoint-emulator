@@ -13,7 +13,7 @@ flowchart LR
   end
   CLI & SDK & HTTP -->|SAIL_BASE_URL| API
   subgraph emulator [Emulator on localhost:8080]
-    API[OAuth + 1,108 API operations] --> Rules[Identity rules<br>access, approvals, campaigns, transforms]
+    API[OAuth + 910 API operations] --> Rules[Identity rules<br>access, approvals, campaigns, transforms]
     Rules --> State[(Demo tenant<br>20 people, 4 sources)]
   end
 ```
@@ -70,18 +70,20 @@ const roles = await new RolesApi(config).listRolesV1({ limit: 10 });
 
 ## What is real and what is fake
 
-SailPoint's specs describe **1,108 distinct operations**. Most exist in several API versions, which makes 4,419 in total. All of them answer, but not all are equally real:
+SailPoint's specs describe **1,108 distinct operations**. Most exist in several API versions, which makes 4,419 in total. They are not all equally real:
 
 | How it is served | Reads | Writes | Total | What it does |
 |---|--:|--:|--:|---|
 | Real rules | 60 | 89 | 149 | Changes have consequences: an approved request creates the account, a leaver loses access, a signed-off campaign revokes |
 | Plain storage | 353 | 304 | 657 | Create, read, update and delete work and are remembered. Nothing else happens. A settings page starts with the spec's example |
-| Sample | 104 | 198 | 302 | A fixed answer, usually the spec's example. **These 198 writes report success and change nothing** |
+| Sample | 104 | 0 | 104 | A fixed answer, usually the spec's example |
+| Not supported | 0 | 198 | 198 | Fails with status 501 and "Not supported by the emulator". Nothing changes |
 
 - **Real rules:** identities, accounts, sources, roles, access profiles, entitlements, access requests and approvals, certifications, lifecycle states, search, transforms, workflows, SOD checks, config export and import, tokens.
-- **Sample:** reports, AI insights, source connection tests and one-off actions, for example.
+- **Sample:** reports and AI insights, for example.
+- **Not supported:** source connection tests, password changes, machine account actions and running reports, for example. `npm run coverage` lists them all.
 
-The `X-Emulator-Fidelity` header shows which answers to trust: `stateful` for the first two rows, `sample` for the last. `npm run coverage` counts them again. "Writes" are all calls that are not `GET`, so they include a few searches.
+The `X-Emulator-Fidelity` header says which kind an answer is: `stateful` for the first two rows, then `sample` and `unsupported`. "Writes" are all calls that are not `GET`, so they include a few searches.
 
 All API versions work and share the same data: `/v3`, `/beta`, `/v2024`, `/v2025`, `/v2026` and the newer `/roles/v1` style.
 
@@ -124,7 +126,7 @@ npm test              # all API operations against the spec, the business rules,
 npm run test:sail     # needs sail on the PATH, or SAIL=/path/to/sail
 npm run test:python   # needs pip install sailpoint
 npm run test:go       # needs Go
-npm run coverage      # how many operations are real, stored or samples
+npm run coverage      # how many operations are real, stored, samples or not supported
 npm run update-spec   # fetch SailPoint's latest API specs
 ```
 

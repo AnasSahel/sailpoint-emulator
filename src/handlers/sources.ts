@@ -141,11 +141,6 @@ const legacyTask = (t: Obj): Obj => ({
   id: t.id, type: t.type, name: t.description, uniqueName: t.uniqueName, description: t.description, launcher: t.launcher, created: t.created, launched: t.launched, completed: null, completionStatus: null, parentName: null, messages: [], progress: "Initializing...", attributes: t.attributes, returns: [],
 });
 
-function connection(ctx: Context): Obj {
-  const s = source(ctx);
-  return { id: s.id, name: s.name, status: s.healthy === false ? "FAILURE" : "SUCCESS", elapsedMillis: 42, details: {} };
-}
-
 function schemaCsv(type: "account" | "entitlement") {
   return (ctx: Context) => {
     const schema = ctx.collection(`/sources/${source(ctx).id}/schemas`).find((s) => (s.name === "account") === (type === "account"));
@@ -217,9 +212,6 @@ export const sourceHandlers: Handlers = {
     for (const a of ctx.collection("/accounts").all()) if (a.sourceId === s.id) ctx.collection("/accounts").delete(a);
     return { type: "TASK_RESULT", id: task(ctx.emulator, "Remove Accounts", s).id, name: null };
   },
-  "POST /sources/{}/connector/check-connection": connection,
-  "POST /sources/{}/connector/test-configuration": connection,
-  "POST /sources/{}/connector/ping-cluster": connection,
   "POST /sources/{}/connector/peek-resource-objects": (ctx) => {
     const s = source(ctx);
     const limit = ctx.body?.maxCount ?? 25;
@@ -260,7 +252,6 @@ export const sourceHandlers: Handlers = {
     ctx.collection("/accounts").update(a, { locked: false });
     return accepted(activity(ctx.emulator, a.identityId, "UnlockAccount", [{ operation: "UNLOCK", sourceId: a.sourceId, nativeIdentity: a.nativeIdentity, name: a.name }]));
   },
-  "POST /accounts/{}/reload": (ctx) => accepted(task(ctx.emulator, "Reload Account", account(ctx))),
   "POST /identities-accounts/{}/enable": allFor(false),
   "POST /identities-accounts/{}/disable": allFor(true),
   "POST /identities-accounts/enable": manyFor(false),

@@ -11,7 +11,7 @@ npm run typecheck
 npm test                    # under 5 seconds
 node --test --test-name-pattern="leaver" test/tenant.test.ts   # one test
 npm run build               # to dist/
-npm run coverage            # operations with real rules, plain storage or samples
+npm run coverage            # operations with real rules, plain storage, samples or no support
 npm run test:sail           # real sail CLI. SAIL=/path/to/sail if it is not on the PATH
 npm run test:python         # real Python SDK. PYTHON=/path/to/python for a virtualenv
 npm run test:go             # real Go SDK
@@ -29,7 +29,7 @@ A request goes through `server.ts` (HTTP), `emulator.ts` (login, routing, checks
 | `spec/catalog.json.gz` | Every operation and schema in SailPoint's public specs. Generated, do not edit |
 | `src/router.ts` | Maps all API versions to one route: `/v3/roles/{id}` and `/roles/v1/{id}` are both `/roles/{}` |
 | `src/handlers/` | Operations with rules, one function per `"METHOD /route"`. `index.ts` also lists the ones with fixed answers |
-| `src/generic.ts` | All other operations, served from the spec alone. `kind()` decides between storage and sample |
+| `src/generic.ts` | All other operations, served from the spec alone. `kind()` decides between storage, sample and not supported |
 | `src/model.ts` | Identity rules that handlers share: who has which access, grant, revoke, lifecycle |
 | `src/search.ts`, `src/transforms.ts`, `src/filter.ts` | SailPoint's query, transform and filter languages |
 | `src/store.ts`, `src/seed.ts` | State, and the demo company Acme |
@@ -49,7 +49,7 @@ Good to know:
 - Aim for a small core (state, clock, events, reset) that knows nothing about endpoints, companies or incidents. The rest becomes versioned packs that can be combined. The code is not there yet, so move it that way and not further off.
 - Prefer configuration to code. A new company or incident should need no code.
 - Do not build an extension point until two real cases need it.
-- Choose fidelity per capability: static, stateful or simulated. Unsupported calls must fail clearly and never fake success. The sample writes counted in the README still break this rule. Do not add more.
+- Choose fidelity per capability: static, stateful or simulated. Unsupported calls must fail clearly and never fake success. In practice: a write with no real effect answers 501 (`unsupported()` in `src/errors.ts`), and only reads may answer with a sample.
 
 **Sources**
 - Use SailPoint's public specs and developer documentation, or the source code of its own clients. Never invent behaviour: record unknowns in `docs/known-gaps.md` (create it with the first entry).
@@ -58,7 +58,7 @@ Good to know:
 **Work**
 - Show Anas a short plan first. Then one capability per draft pull request, with tests.
 - Name the user and the situation that each feature serves.
-- Record major choices in `docs/decisions/`.
+- Record major choices in `docs/decisions/`, numbered like `0001-unsupported-writes-fail.md`.
 - Done means that build, lint and tests pass, with the output shown. Run the client tests too when an API answer changes.
 - When the coverage changes, update the table in the README. A test compares them.
 

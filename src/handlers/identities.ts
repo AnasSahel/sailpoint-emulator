@@ -117,10 +117,6 @@ export const identityHandlers: Handlers = {
     const owned = [["ROLE", "/roles"], ["ACCESS_PROFILE", "/access-profiles"], ["SOURCE", "/sources"], ["ENTITLEMENT", "/entitlements"], ["GOVERNANCE_GROUP", "/workgroups"]] as const;
     return { associationDetails: owned.map(([associationType, path]) => ({ associationType, entities: ctx.collection(path).all().filter((x) => x.owner?.id === id).map((x) => ({ id: x.id, name: x.name, type: associationType })) })).filter((d) => d.entities.length) };
   },
-  "POST /identities/{}/synchronize-attributes": (ctx) => {
-    const t = task(ctx.emulator, "Attribute Synchronization", target(ctx));
-    return { id: t.id, status: "SUCCESS", payload: { type: "SYNCHRONIZE_IDENTITY_ATTRIBUTES", dataJson: JSON.stringify({ identityId: ctx.params[0] }) } };
-  },
   // The root API answers with plain references, the yearly versions wrap them in `objectRef`.
   "GET /entitlements/identities/{}/entitlements": (ctx) => ctx.slice(entitlementsOf(ctx.store, target(ctx).id).map((e) => ({ ...ref(e, "ENTITLEMENT")!, objectRef: ref(e, "ENTITLEMENT"), tags: [] }))),
 

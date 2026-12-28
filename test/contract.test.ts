@@ -3,6 +3,7 @@ import { before, test } from "node:test";
 import { DEFAULT_CLIENT_ID, DEFAULT_CLIENT_SECRET } from "../src/auth.ts";
 import { type Operation, loadCatalog } from "../src/catalog.ts";
 import { Emulator } from "../src/emulator.ts";
+import { handlers } from "../src/handlers/index.ts";
 import { routeOf } from "../src/router.ts";
 import type { Json } from "../src/schema.ts";
 
@@ -75,3 +76,32 @@ for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
     assert.deepEqual(run(operations.filter((op) => op.method === method)).problems, []);
   });
 }
+
+test("a write that has no real effect fails, and says so", () => {
+  emulator.reset();
+  // Looking into a collection creates it, so empty ones do not count.
+  const state = () => Object.entries(emulator.store.snapshot().collections as Record<string, unknown[]>).filter(([, items]) => items.length);
+  const before = structuredClone(state());
+  let refused = 0;
+  for (const op of operations.filter((o) => o.method !== "GET")) {
+    const key = `${op.method} ${routeOf(op)}`;
+    if (handlers[key] || emulator.generic.kind(op, routeOf(op)) !== "unsupported") continue;
+    const response = call(op, op.request?.type.includes("json") ? {} : undefined);
+    // 404 when the path names something that does not exist.
+    if (response.status === 404) continue;
+    assert.equal(response.status, 501, key);
+    assert.equal(response.headers["X-Emulator-Fidelity"], "unsupported", key);
+    assert.match(response.body.messages[0].text, /^Not supported by the emulator: .*Nothing was changed/, key);
+    refused++;
+  }
+  assert.ok(refused > 400, `only ${refused} refused`);
+  assert.deepEqual(state(), before);
+});
+
+test("no write answers with a sample", () => {
+  emulator.reset();
+  for (const op of operations.filter((o) => o.method !== "GET")) {
+    const response = call(op, op.request?.type.includes("json") ? structuredClone(op.request.example ?? emulator.schemas.sample(op.request.schema)) : undefined);
+    assert.notEqual(response.headers["X-Emulator-Fidelity"], "sample", `${op.version} ${op.method} ${op.path}`);
+  }
+});

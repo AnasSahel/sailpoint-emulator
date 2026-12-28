@@ -1,6 +1,6 @@
 import type { Operation } from "./catalog.ts";
 import { Context, Reply } from "./context.ts";
-import { badRequest, notFound } from "./errors.ts";
+import { badRequest, notFound, unsupported } from "./errors.ts";
 import { applyPatch } from "./patch.ts";
 import type { Router } from "./router.ts";
 import type { Schemas } from "./schema.ts";
@@ -11,8 +11,8 @@ export type Fidelity = "stateful" | "sample";
 /**
  * Serves every operation that has no handler of its own, from its OpenAPI definition alone.
  *
- * Operations that look like CRUD on a collection or on a settings object keep state. The rest
- * (reports, AI insights, actions) answer with a sample built from the spec.
+ * Operations that look like CRUD on a collection or on a settings object keep state. Of the rest,
+ * reads (reports, AI insights) answer with a sample built from the spec, and writes fail with a 501.
  */
 export class GenericEngine {
   readonly #schemas: Schemas;
@@ -33,8 +33,8 @@ export class GenericEngine {
     return Boolean(this.#has("POST", route) && (this.#has("GET", `${route}/{}`) ?? this.#has("DELETE", `${route}/{}`)));
   }
 
-  /** Decides from the spec alone how an operation is served. `item`, `list` and the rest keep state, `sample` does not. */
-  kind(op: Operation, route: string): "item" | "list" | "create" | "bulk-delete" | "settings" | "sample" {
+  /** Decides from the spec alone how an operation is served. `sample` and `unsupported` keep no state, the others do. */
+  kind(op: Operation, route: string): "item" | "list" | "create" | "bulk-delete" | "settings" | "sample" | "unsupported" {
     const parentRoute = route.slice(0, route.lastIndexOf("/"));
     const isItem = route.endsWith("/{}") && this.isCollection(parentRoute);
     if (isItem && op.method !== "POST") return "item";
@@ -46,7 +46,7 @@ export class GenericEngine {
     // A settings object: GET plus PUT or PATCH on the same path. File uploads have no JSON to keep.
     const upload = op.request !== undefined && !op.request.type.includes("json");
     if (!isItem && !upload && this.#has("GET", route) && (this.#has("PUT", route) ?? this.#has("PATCH", route))) return "settings";
-    return "sample";
+    return op.method === "GET" ? "sample" : "unsupported";
   }
 
   handle(ctx: Context, route: string): { body: unknown; fidelity: Fidelity } {
@@ -96,6 +96,8 @@ export class GenericEngine {
       }
       case "sample":
         return this.#sample(op);
+      case "unsupported":
+        throw unsupported(`${op.method} ${op.version === "root" ? "" : `/${op.version}`}${op.path}`);
     }
   }
 

@@ -84,7 +84,7 @@ export class Emulator {
       return this.#dispatch(request, headers);
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
-      return { status: error.status, headers: { ...headers, ...(error.status === 429 && { "Retry-After": "10" }) }, body: error.body };
+      return { status: error.status, headers: { ...headers, ...(error.status === 429 && { "Retry-After": "10" }), ...(error.status === 501 && { "X-Emulator-Fidelity": "unsupported" }) }, body: error.body };
     }
   }
 
@@ -102,10 +102,11 @@ export class Emulator {
     if (this.config.enforceExperimental && op.experimental && request.headers["x-sailpoint-experimental"] !== "true") {
       throw badRequest("This is an experimental API. Set the header X-SailPoint-Experimental: true to use it.");
     }
-    this.#checkBody(op, request.body);
+    const handler: Handler | undefined = handlers[`${op.method} ${route}`];
+    // What is wrong with the body does not matter when no body would work.
+    if (handler !== undefined || this.generic.kind(op, route) !== "unsupported") this.#checkBody(op, request.body);
 
     const ctx = new Context({ emulator: this, op, params, path, query: request.query, body: request.body, files: request.files ?? {}, caller });
-    const handler: Handler | undefined = handlers[`${op.method} ${route}`];
     let fidelity: Fidelity = "stateful";
     let body: Json;
     if (handler) {
@@ -121,7 +122,7 @@ export class Emulator {
       body = body.body;
     }
     if (status === 200 && body === undefined && !op.response) status = 204;
-    // "sample" tells the caller that the answer is fixed and that nothing changed.
+    // "sample" tells the caller that the answer is fixed.
     Object.assign(headers, ctx.headers, { "X-Emulator-Fidelity": fidelity });
     if (body !== undefined && !Buffer.isBuffer(body)) body = this.schemas.shape(op.response?.schema, body);
     return { status, headers, body, operation: op };

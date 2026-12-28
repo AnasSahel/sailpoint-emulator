@@ -16,11 +16,10 @@ export const handlers: Handlers = {
 export const extraOperations = connectorOperations;
 
 /**
- * Handlers that check their input but answer the same whatever the tenant holds, and change nothing in it.
- * They count and are labelled as samples, so that nobody takes "connection OK" for a real check.
+ * Handlers that only read and answer the same whatever the tenant holds. They count and are labelled as samples.
+ * Do not add writes here: a write that cannot be served must fail, see docs/decisions/0001-unsupported-writes-fail.md.
  */
 export const fixedAnswers = new Set([
-  "POST /sources/{}/connector/check-connection", "POST /sources/{}/connector/test-configuration", "POST /sources/{}/connector/ping-cluster", "POST /accounts/{}/reload", "POST /identities/{}/synchronize-attributes",
   "GET /entitlements/{}/parents", "GET /entitlements/{}/children", "GET /work-items/completed", "GET /work-items/completed/count", "GET /sp-config/config-objects",
   "GET /workflow-library", "GET /workflow-library/actions", "GET /workflow-library/triggers", "GET /workflow-library/operators", "POST /platform-logs/query", "GET /platform-logs/stats",
 ]);
