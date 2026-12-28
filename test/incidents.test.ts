@@ -112,6 +112,15 @@ test("of two incidents, the last one turned on wins, and a delay adds to an erro
   t.fails(503, "GET", "/v2025/roles");
 });
 
+test("maintenance: reads work, writes do not", () => {
+  const t = tenant({ incidents: ["maintenance"] });
+  const { id } = t.emulator.store.collection("/roles").all()[0]!;
+  t.api("GET", `/v2025/roles/${id}`);
+  t.fails(503, "POST", "/v2025/roles", {});
+  t.fails(503, "PATCH", `/v2025/roles/${id}`, []);
+  t.fails(503, "DELETE", `/v2025/roles/${id}`);
+});
+
 test("a delay also makes an ordinary error late", () => {
   const t = tenant({ incidents: ["slow-api"] });
   const response = t.raw("GET", "/v2025/roles/nope");

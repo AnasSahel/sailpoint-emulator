@@ -100,6 +100,7 @@ Does your code survive a bad day? An incident breaks the tenant on purpose, so y
 | `aggregation-fails` | Aggregations end in an error and change nothing |
 | `aggregation-stalls` | Aggregations get stuck at 40% and never end |
 | `aggregation-stops` | Aggregations are terminated at 40%. What they loaded stays |
+| `maintenance` | Reads work, writes get a 503. Searches too, because they are a `POST` |
 
 ```sh
 node src/cli.ts --incident rate-limited --incident ./my-incident.json     # from the start

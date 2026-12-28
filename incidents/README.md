@@ -8,7 +8,7 @@ Each file here is something that goes wrong. Your own can be anywhere.
 | While running | `POST /_emulator/incidents/api-down`. `DELETE` turns it off |
 | Your own, while running | `POST /_emulator/incidents` with the file as the JSON body. The answer has its `id`, which `DELETE` needs |
 
-These come with the emulator: `rate-limited`, `api-down`, `slow-api`, `expired-credentials`, `aggregation-fails`, `aggregation-stalls`, `aggregation-stops`.
+These come with the emulator: `rate-limited`, `api-down`, `slow-api`, `expired-credentials`, `aggregation-fails`, `aggregation-stalls`, `aggregation-stops`, `maintenance`.
 
 ## The file
 
