@@ -6,17 +6,21 @@ import { ApiError, badRequest, forbidden } from "./errors.ts";
 import { lookup } from "./filter.ts";
 import { type Fidelity, GenericEngine } from "./generic.ts";
 import { extraOperations, fixedAnswers, handlers } from "./handlers/index.ts";
+import { DEFAULT_COMPANY, type Pack, PackError, loadPack } from "./pack.ts";
 import { Router } from "./router.ts";
 import { type Json, Schemas } from "./schema.ts";
 import { seed } from "./seed.ts";
 import { type Obj, Store, stableId, stableUuid } from "./store.ts";
 
 export interface Config {
+  /** Which company to load: the name of one in packs/, or the path of a folder. */
+  company: string;
+  /** Tenant name. The company sets it when it is left out. */
   org: string;
   pod: string;
   /** JSON file that keeps state between runs. In memory only when unset. */
   dataFile?: string | undefined;
-  /** Start with no demo data, only the admin identity. */
+  /** Start without the company's people and access, only the admin identity. */
   empty: boolean;
   /** Requests allowed per token in 10 seconds. SailPoint allows 100. 0 turns it off. */
   rateLimit: number;
@@ -24,7 +28,7 @@ export interface Config {
   enforceExperimental: boolean;
 }
 
-export const defaults: Config = { org: "acme", pod: "emulator", empty: false, rateLimit: 0, enforceExperimental: false };
+export const defaults: Omit<Config, "org"> = { company: DEFAULT_COMPANY, pod: "emulator", empty: false, rateLimit: 0, enforceExperimental: false };
 
 export interface ApiRequest {
   method: string;
@@ -46,6 +50,8 @@ export interface ApiResponse {
 /** The emulated tenant. It has no HTTP in it, so tests and other servers can call `handle` directly. */
 export class Emulator {
   readonly config: Config;
+  /** The company as its files were at the start. Undefined for an empty tenant. */
+  readonly pack: Pack | undefined;
   readonly store: Store;
   readonly schemas: Schemas;
   readonly router: Router;
@@ -56,21 +62,29 @@ export class Emulator {
   readonly #hits = new Map<string, number[]>();
 
   constructor(config: Partial<Config> = {}) {
-    this.config = { ...defaults, ...config };
+    const pack = loadPack(config.company ?? defaults.company);
+    this.config = { ...defaults, ...config, org: config.org ?? pack.org };
+    this.pack = this.config.empty ? undefined : pack;
     this.tenantId = stableUuid(`tenant:${this.config.org}`);
     const catalog = loadCatalog();
     this.schemas = new Schemas(catalog.schemas);
     this.router = new Router([...catalog.operations, ...extraOperations]);
     this.generic = new GenericEngine(this.schemas, this.router);
     this.auth = new Auth(this);
+    // In memory first, so that a company with a mistake in it never touches the data file.
+    this.store = new Store();
+    this.reset();
+    const fresh = this.store.snapshot();
     this.store = new Store(this.config.dataFile);
-    if (!this.store.load()) this.reset();
+    if (!this.store.load()) this.store.restore(fresh);
+    const saved = this.store.value("/_company")?.name;
+    if (this.pack && saved && saved !== this.pack.name) throw new PackError(`${this.config.dataFile} holds the company "${saved}", not "${this.pack.name}". Choose that company, or another data file.`);
   }
 
-  /** Back to the seed data. */
+  /** Back to the chosen company. */
   reset(): void {
     this.store.clear();
-    seed(this);
+    seed(this, this.pack);
   }
 
   lookup(item: Obj, path: string): Json {

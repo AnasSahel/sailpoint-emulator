@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "name": "Harbor Clinic",
+  "version": "1.0.0",
+  "description": "A small hospital: 12 people, contractors in their own HR source, and one person who can both prescribe and dispense medication.",
+  "org": "harbor-clinic"
+}

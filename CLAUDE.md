@@ -32,7 +32,10 @@ A request goes through `server.ts` (HTTP), `emulator.ts` (login, routing, checks
 | `src/generic.ts` | All other operations, served from the spec alone. `kind()` decides between storage, sample and not supported |
 | `src/model.ts` | Identity rules that handlers share: who has which access, grant, revoke, lifecycle |
 | `src/search.ts`, `src/transforms.ts`, `src/filter.ts` | SailPoint's query, transform and filter languages |
-| `src/store.ts`, `src/seed.ts` | State, and the demo company Acme |
+| `packs/` | The companies, as data files. `packs/README.md` explains the format. `--company` picks one |
+| `src/pack.ts`, `src/seed.ts` | Reads and checks a company folder, and turns it into tenant state |
+| `src/store.ts` | State |
+| `test/pack.test.ts` | Company folders. Acme must equal `test/fixtures/acme-state.json` |
 | `test/contract.test.ts` | Calls every operation and checks each successful answer against its schema |
 | `test/tenant.test.ts` | The business rules |
 | `test/clients/` | The real CLI and SDKs |
@@ -46,7 +49,7 @@ Good to know:
 ## Working rules
 
 **Design**
-- Aim for a small core (state, clock, events, reset) that knows nothing about endpoints, companies or incidents. The rest becomes versioned packs that can be combined. The code is not there yet, so move it that way and not further off.
+- Aim for a small core (state, clock, events, reset) that knows nothing about endpoints, companies or incidents. The rest becomes versioned packs that can be combined. Companies are packs, the rest is not yet, so move it that way and not further off.
 - Prefer configuration to code. A new company or incident should need no code.
 - Do not build an extension point until two real cases need it.
 - Choose fidelity per capability: static, stateful or simulated. Unsupported calls must fail clearly and never fake success. In practice: a write with no real effect answers 501 (`unsupported()` in `src/errors.ts`), and only reads may answer with a sample.

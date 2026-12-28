@@ -1,0 +1,77 @@
+{
+  "accessProfiles": [
+    {
+      "name": "Employee Basics",
+      "description": "Standard access for everyone",
+      "owner": "tomas.silva",
+      "source": "Active Directory",
+      "entitlements": ["All Employees", "VPN Users"]
+    },
+    {
+      "name": "Engineering Tools",
+      "description": "Shares and tools for engineers",
+      "owner": "omar.haddad",
+      "source": "Active Directory",
+      "entitlements": ["Engineering"]
+    },
+    {
+      "name": "Production Access",
+      "description": "Administrator rights on production",
+      "owner": "omar.haddad",
+      "source": "Active Directory",
+      "entitlements": ["Production Admins"]
+    },
+    {
+      "name": "CRM User",
+      "description": "Daily work in Salesforce",
+      "owner": "marcus.reid",
+      "source": "Salesforce",
+      "entitlements": ["Sales User", "Sales Reports"]
+    },
+    {
+      "name": "Vendor Management",
+      "description": "Create and maintain vendors",
+      "owner": "lena.fischer",
+      "source": "Finance ERP",
+      "entitlements": ["Create Vendors", "View Ledger"]
+    },
+    {
+      "name": "Payment Approval",
+      "description": "Approve outgoing payments",
+      "owner": "lena.fischer",
+      "source": "Finance ERP",
+      "entitlements": ["Approve Payments", "View Ledger"]
+    }
+  ],
+  "roles": [
+    {
+      "name": "Employee",
+      "description": "Access that every employee gets",
+      "owner": "priya.nair",
+      "accessProfiles": ["Employee Basics"],
+      "membership": [{ "attribute": "department", "operation": "NOT_EQUALS", "value": "None" }]
+    },
+    {
+      "name": "Engineer",
+      "description": "Access for the engineering department",
+      "owner": "omar.haddad",
+      "accessProfiles": ["Engineering Tools"],
+      "membership": [{ "attribute": "department", "operation": "EQUALS", "value": "Engineering" }]
+    },
+    {
+      "name": "Sales Representative",
+      "description": "Access for the sales department",
+      "owner": "marcus.reid",
+      "accessProfiles": ["CRM User"],
+      "membership": [{ "attribute": "department", "operation": "EQUALS", "value": "Sales" }]
+    },
+    { "name": "Finance Analyst", "description": "Access for finance, on request", "owner": "lena.fischer", "accessProfiles": ["Vendor Management"] }
+  ],
+  "grants": [
+    { "person": "clara.jensen", "role": "Finance Analyst" },
+    { "person": "samir.patel", "role": "Finance Analyst" },
+    { "person": "samir.patel", "accessProfile": "Payment Approval" },
+    { "person": "david.okafor", "accessProfile": "Production Access" },
+    { "person": "hannah.wolf", "entitlement": "Domain Admins" }
+  ]
+}

@@ -1,0 +1,10 @@
+[
+  {
+    "name": "Trim HR values",
+    "description": "Trims every value of an HR record",
+    "type": "BuildMap",
+    "signature": null,
+    "sourceCode": { "version": "1.0", "script": "return map;" },
+    "attributes": {}
+  }
+]

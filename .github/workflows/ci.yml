@@ -55,3 +55,6 @@ jobs:
       - run: docker build -t sailpoint-emulator .
       - run: docker run -d -p 127.0.0.1:8080:8080 sailpoint-emulator
       - run: curl --fail --retry 10 --retry-all-errors --retry-delay 1 http://localhost:8080/_emulator/health
+      # A second company, mounted as a folder of one's own.
+      - run: docker run -d -p 127.0.0.1:8081:8080 -v ./packs/harbor-clinic:/company sailpoint-emulator --company /company
+      - run: curl --fail --retry 10 --retry-all-errors --retry-delay 1 http://localhost:8081/_emulator/health | grep '"Harbor Clinic"'

@@ -1,0 +1,10 @@
+[
+  {
+    "name": "Badge Color",
+    "type": "lookup",
+    "attributes": {
+      "table": { "Medicine": "white", "Nursing": "blue", "Pharmacy": "green", "default": "grey" },
+      "input": { "type": "identityAttribute", "attributes": { "name": "department" } }
+    }
+  }
+]

@@ -1,0 +1,18 @@
+[
+  {
+    "name": "Prescribe and dispense",
+    "description": "Nobody may both prescribe medication and release it from the pharmacy",
+    "ownerRef": { "type": "IDENTITY", "name": "hugo.lambert" },
+    "level": "HIGH",
+    "state": "ENFORCED",
+    "type": "CONFLICTING_ACCESS_BASED",
+    "creatorId": "${IDENTITY:hugo.lambert}",
+    "correctionAdvice": "Remove the access to dispense",
+    "policyQuery": "@access(id:${ENTITLEMENT:Prescribe Medication}) AND @access(id:${ENTITLEMENT:Dispense Medication})",
+    "violationOwnerAssignmentConfig": { "assignmentRule": "MANAGER", "ownerRef": null },
+    "conflictingAccessCriteria": {
+      "leftCriteria": { "name": "Prescribe", "criteriaList": [{ "type": "ENTITLEMENT", "name": "Prescribe Medication" }] },
+      "rightCriteria": { "name": "Dispense", "criteriaList": [{ "type": "ENTITLEMENT", "name": "Dispense Medication" }] }
+    }
+  }
+]

@@ -1,0 +1,27 @@
+{
+  "identityProfiles": [
+    {
+      "name": "Employees",
+      "description": "Everyone in the HR system",
+      "owner": "priya.nair",
+      "source": "HR System",
+      "priority": 10,
+      "attributes": {
+        "uid": { "source": "Active Directory", "attribute": "sAMAccountName" },
+        "firstname": "firstName",
+        "lastname": "lastName",
+        "displayName": "displayName",
+        "email": "email",
+        "department": "department",
+        "title": "title",
+        "city": "city",
+        "country": "country"
+      }
+    }
+  ],
+  "states": [
+    { "name": "Active", "technicalName": "active", "identityState": "ACTIVE", "accounts": "ENABLE" },
+    { "name": "Leave of Absence", "technicalName": "leaveOfAbsence", "identityState": "INACTIVE_SHORT_TERM", "accounts": "DISABLE" },
+    { "name": "Terminated", "technicalName": "terminated", "identityState": "INACTIVE_LONG_TERM", "accounts": "DISABLE", "removeAllAccess": true }
+  ]
+}

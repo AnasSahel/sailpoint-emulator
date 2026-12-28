@@ -1,0 +1,21 @@
+alias,firstName,lastName,department,title,manager,city,country,state,employeeNumber,startDate
+grace.kim,Grace,Kim,Executive,Chief Executive Officer,,Austin,US,active,1001,2015-01-01
+omar.haddad,Omar,Haddad,Engineering,VP Engineering,grace.kim,Austin,US,active,1002,2016-02-01
+lena.fischer,Lena,Fischer,Finance,Chief Financial Officer,grace.kim,Berlin,DE,active,1003,2017-03-01
+marcus.reid,Marcus,Reid,Sales,VP Sales,grace.kim,London,GB,active,1004,2018-04-01
+priya.nair,Priya,Nair,Human Resources,HR Director,grace.kim,Austin,US,active,1005,2019-05-01
+tomas.silva,Tomás,Silva,IT,IT Director,grace.kim,Lisbon,PT,active,1006,2020-06-01
+amelie.durand,Amélie,Durand,Engineering,Engineering Manager,omar.haddad,Paris,FR,active,1007,2021-07-01
+noah.bennett,Noah,Bennett,Engineering,Senior Software Engineer,amelie.durand,Austin,US,active,1008,2022-08-01
+yuki.tanaka,Yuki,Tanaka,Engineering,Software Engineer,amelie.durand,Tokyo,JP,active,1009,2023-09-01
+ines.moreau,Inès,Moreau,Engineering,Software Engineer,amelie.durand,Paris,FR,active,1010,2024-10-01
+david.okafor,David,Okafor,Engineering,Site Reliability Engineer,omar.haddad,London,GB,active,1011,2015-11-01
+clara.jensen,Clara,Jensen,Finance,Accounts Payable Lead,lena.fischer,Berlin,DE,active,1012,2016-12-01
+samir.patel,Samir,Patel,Finance,Financial Analyst,lena.fischer,London,GB,active,1013,2017-01-01
+olivia.martin,Olivia,Martin,Sales,Account Executive,marcus.reid,London,GB,active,1014,2018-02-01
+jack.turner,Jack,Turner,Sales,Account Executive,marcus.reid,Austin,US,active,1015,2019-03-01
+sofia.rossi,Sofia,Rossi,Sales,Sales Operations Analyst,marcus.reid,Milan,IT,active,1016,2020-04-01
+ethan.clark,Ethan,Clark,Human Resources,HR Generalist,priya.nair,Austin,US,active,1017,2021-05-01
+hannah.wolf,Hannah,Wolf,IT,Systems Administrator,tomas.silva,Berlin,DE,active,1018,2022-06-01
+ben.carter,Ben,Carter,Sales,Account Executive,marcus.reid,Austin,US,leaveOfAbsence,1019,2023-07-01
+nina.kovac,Nina,Kovac,Engineering,Software Engineer,amelie.durand,Berlin,DE,terminated,1020,2024-08-01

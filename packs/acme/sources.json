@@ -1,0 +1,129 @@
+{
+  "cluster": { "name": "Acme VA Cluster", "description": "Virtual appliances in the Austin data center", "appliance": "acme-va-01" },
+  "sources": [
+    {
+      "name": "HR System",
+      "type": "DelimitedFile",
+      "connector": "delimited-file-angularsc",
+      "connectionType": "file",
+      "owner": "priya.nair",
+      "accountSchema": {
+        "identityAttribute": "employeeId",
+        "displayAttribute": "displayName",
+        "attributes": ["employeeId", "firstName", "lastName", "displayName", "email", "department", "title", "managerId", "city", "country", "startDate", "status"]
+      },
+      "accounts": {
+        "attributes": {
+          "employeeId": "{employeeNumber}",
+          "firstName": "{firstName}",
+          "lastName": "{lastName}",
+          "displayName": "{name}",
+          "email": "{email}",
+          "department": "{department}",
+          "title": "{title}",
+          "managerId": "{manager.employeeNumber}",
+          "city": "{city}",
+          "country": "{country}",
+          "startDate": "{startDate}",
+          "status": "{state}"
+        }
+      }
+    },
+    {
+      "name": "Active Directory",
+      "type": "Active Directory - Direct",
+      "connector": "active-directory-angularsc",
+      "connectionType": "direct",
+      "owner": "tomas.silva",
+      "accountSchema": {
+        "identityAttribute": "distinguishedName",
+        "displayAttribute": "sAMAccountName",
+        "attributes": ["distinguishedName", "sAMAccountName", "givenName", "sn", "displayName", "mail", "department", "title"]
+      },
+      "entitlements": {
+        "attribute": "memberOf",
+        "type": "group",
+        "values": [
+          { "name": "All Employees", "value": "CN=All Employees,OU=Groups,DC=acme,DC=example", "description": "Every employee" },
+          { "name": "VPN Users", "value": "CN=VPN Users,OU=Groups,DC=acme,DC=example", "description": "Remote access to the corporate network" },
+          { "name": "Engineering", "value": "CN=Engineering,OU=Groups,DC=acme,DC=example", "description": "Engineering file shares and tools" },
+          {
+            "name": "Production Admins",
+            "value": "CN=Production Admins,OU=Groups,DC=acme,DC=example",
+            "description": "Administrator rights on production servers",
+            "privileged": true
+          },
+          { "name": "Finance Shares", "value": "CN=Finance Shares,OU=Groups,DC=acme,DC=example", "description": "Finance file shares" },
+          {
+            "name": "HR Confidential",
+            "value": "CN=HR Confidential,OU=Groups,DC=acme,DC=example",
+            "description": "Employee records",
+            "privileged": true
+          },
+          {
+            "name": "Domain Admins",
+            "value": "CN=Domain Admins,OU=Groups,DC=acme,DC=example",
+            "description": "Full control of the domain",
+            "privileged": true
+          }
+        ]
+      },
+      "accounts": {
+        "attributes": {
+          "distinguishedName": "CN={name},OU={department},DC=acme,DC=example",
+          "sAMAccountName": "{alias}",
+          "givenName": "{firstName}",
+          "sn": "{lastName}",
+          "displayName": "{name}",
+          "mail": "{email}",
+          "department": "{department}",
+          "title": "{title}"
+        }
+      },
+      "uncorrelatedAccounts": [
+        {
+          "attributes": {
+            "distinguishedName": "CN=svc-backup,OU=Service Accounts,DC=acme,DC=example",
+            "sAMAccountName": "svc-backup",
+            "displayName": "Backup service"
+          },
+          "entitlements": ["Domain Admins"]
+        }
+      ]
+    },
+    {
+      "name": "Salesforce",
+      "type": "Salesforce",
+      "connector": "salesforce-angularsc",
+      "connectionType": "direct",
+      "owner": "marcus.reid",
+      "accountSchema": { "identityAttribute": "username", "displayAttribute": "name", "attributes": ["username", "email", "firstName", "lastName", "name"] },
+      "entitlements": {
+        "attribute": "profiles",
+        "type": "profile",
+        "values": [
+          { "name": "Sales User", "value": "SalesUser", "description": "Create and edit opportunities" },
+          { "name": "Sales Reports", "value": "SalesReports", "description": "Read sales dashboards" },
+          { "name": "System Administrator", "value": "SystemAdministrator", "description": "Full control of Salesforce", "privileged": true }
+        ]
+      }
+    },
+    {
+      "name": "Finance ERP",
+      "type": "JDBC",
+      "connector": "jdbc-angularsc",
+      "connectionType": "direct",
+      "owner": "lena.fischer",
+      "accountSchema": { "identityAttribute": "login", "displayAttribute": "name", "attributes": ["login", "name", "email"] },
+      "entitlements": {
+        "attribute": "groups",
+        "type": "group",
+        "values": [
+          { "name": "Create Vendors", "value": "AP_VENDOR_CREATE", "description": "Add new vendors" },
+          { "name": "Approve Payments", "value": "AP_PAYMENT_APPROVE", "description": "Release payments to vendors", "privileged": true },
+          { "name": "View Ledger", "value": "GL_VIEW", "description": "Read the general ledger" }
+        ]
+      }
+    }
+  ]
+}
