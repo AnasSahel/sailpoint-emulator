@@ -99,6 +99,7 @@ Does your code survive a bad day? An incident breaks the tenant on purpose, so y
 | `expired-credentials` | Direct sources turn unhealthy, their connection test and their aggregations fail |
 | `aggregation-fails` | Aggregations end in an error and change nothing |
 | `aggregation-stalls` | Aggregations get stuck at 40% and never end |
+| `aggregation-slow` | Aggregations get stuck at 40% for 30 minutes, then finish. The [clock](#time) skips the wait |
 | `aggregation-stops` | Aggregations are terminated at 40%. What they loaded stays |
 | `maintenance` | Reads work, writes get a 503. Searches too, because they are a `POST` |
 
@@ -109,6 +110,28 @@ curl -X DELETE localhost:8080/_emulator/incidents/api-down                # off
 ```
 
 Your own is one JSON file, no code needed. [incidents/README.md](incidents/README.md) explains it.
+
+## Time
+
+Does your code wait for a job in the right way? Let jobs take time, then move the clock instead of waiting.
+
+```sh
+node src/cli.ts --job-seconds 600        # aggregations, config exports and imports take 10 minutes
+curl -X POST localhost:8080/_emulator/clock -H 'Content-Type: application/json' -d '{"advanceSeconds": 240}'
+```
+
+```
+09:00  start an aggregation   ->  STARTED     0%
+       move the clock 4 minutes
+09:04  ask for its status     ->  STARTED    40%
+       move the clock 6 minutes
+09:10  ask for its status     ->  COMPLETED 100%, the accounts are there
+```
+
+- `{"frozen": true}` stops the time and `{"frozen": false}` starts it again. Both work together with `advanceSeconds`.
+- Time only moves forward. A reset returns to real time and removes the running jobs.
+- All dates of the tenant follow the clock, and so does `now-7d` in a search or a transform.
+- Tokens, the rate limit and the delays of incidents stay on real time, because your code counts those on its own clock. The expiry date of a personal access token follows the tenant's.
 
 ## What is real and what is fake
 
@@ -133,7 +156,8 @@ All API versions work and share the same data: `/v3`, `/beta`, `/v2024`, `/v2025
 
 - Real connectors. An aggregation reads the CSV you upload, or finds nothing new. A connection test succeeds unless an incident breaks the source, whatever its settings.
 - Rules (BeanShell) and the actions inside workflows. A workflow follows its branches, but sends no email.
-- Waiting. Background jobs finish at once, or never when an incident stalls them.
+- Dates that pass. Access is not removed on its end date, and a campaign does not close at its deadline, also when you move the clock.
+- Waiting, for most jobs. Only aggregations and config exports and imports [can take time](#time). The rest finish at once.
 - `sail connectors invoke`, UI plugins, Non-Employee Risk Management and IdentityIQ.
 
 [docs/known-gaps.md](docs/known-gaps.md) lists what the public documentation leaves open. The emulator answers like SailPoint's published specs say. A real tenant can differ, so run a final check there.
@@ -149,6 +173,7 @@ All API versions work and share the same data: `/v3`, `/beta`, `/v2024`, `/v2025
 | `--org acme` | Tenant name. Without it, the company sets the name |
 | `--data state.json` | Remember changes between runs. The file belongs to one company |
 | `--empty` | Start without a company: no people, no access |
+| `--job-seconds 600` | How long aggregations, config exports and imports take. Without it, they finish at once |
 | `--rate-limit 100` | Answer 429 after this many requests in 10 seconds, like SailPoint |
 | `--enforce-experimental` | Require the `X-SailPoint-Experimental` header |
 | `--tls-key`, `--tls-cert` | Serve HTTPS |
@@ -157,11 +182,13 @@ For tests:
 
 | Request | Effect |
 |---|---|
-| `POST /_emulator/reset` | Back to the company and the incidents chosen at start, with their files as they were then |
+| `POST /_emulator/reset` | Back to the company and the incidents chosen at start, with their files as they were then, and to real time |
 | `GET /_emulator/health` | Tells which company is running |
 | `GET /_emulator/incidents` | Lists the incidents that are on, with the number of calls each effect has hit, and those available |
 | `POST` or `DELETE /_emulator/incidents/{name}` | Turns one on or off |
 | `POST /_emulator/incidents` | Turns on your own, sent as the JSON body |
+| `GET /_emulator/clock` | Tells the tenant's time, and whether it is frozen |
+| `POST /_emulator/clock` | Moves the time with `advanceSeconds`, stops or starts it with `frozen` |
 | `GET /_emulator/state`, `PUT /_emulator/state` | Save and restore everything |
 
 These need no login and the credentials are public, so do not put the emulator on an open network or real data in it.

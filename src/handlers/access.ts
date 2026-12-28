@@ -1,7 +1,7 @@
 import type { Context, Handlers } from "../context.ts";
 import { badRequest, conflict } from "../errors.ts";
 import { ACCESS_PATHS, type AccessType, accessProfilesOf, accessType, activity, entitlementsOf, expand, grant, identityOf, ref, revoke, rolesOf, task } from "../model.ts";
-import { type Obj, hexId, now, uuid } from "../store.ts";
+import { type Obj, hexId, uuid } from "../store.ts";
 
 const REQUESTS = "/_access-requests";
 const APPROVALS = "/_approvals";
@@ -113,7 +113,7 @@ function advance(ctx: Context, request: Obj): void {
   const step = request._schemes.shift();
   if (step && item) {
     const { owner, scheme } = approver(ctx, step, request, item);
-    const at = now();
+    const at = ctx.now();
     const approval = store.collection(APPROVALS).put({
       id: hexId(), accessRequestId: request.accessRequestId, name: request.name, created: at, modified: at, requestCreated: request.created, requestType: request.requestType, identityType: "HUMAN", requester: request.requester, requestedFor: request.requestedFor,
       owner: user(owner), requestedObject: { id: item.id, name: item.name, description: item.description ?? "", type: request.type }, requesterComment: request.requesterComment ?? { comment: null, created: request.created, author: request.requester }, previousReviewersComments: [], forwardHistory: [],
@@ -130,7 +130,7 @@ function finish(ctx: Context, request: Obj): void {
   const entitlements = expand(ctx.store, request.type, request._itemId);
   (revoking ? revoke : grant)(ctx.store, identity, request.type, request._itemId);
   const record = activity(ctx.emulator, identity.id, "appRequest", entitlements.map((e) => ({ name: request.name, operation: revoking ? "REMOVE" : "ADD", attribute: e.attribute, value: e.value, sourceId: e.source.id, approvalStatus: "FINISHED", accountRequestInfo: { requestedObjectId: request._itemId, requestedObjectName: request.name, requestedObjectType: request.type } })), { requesterId: request.requester.id, clientMetadata: request.clientMetadata });
-  Object.assign(request, { state: "REQUEST_COMPLETED", cancelable: false, modified: now(), accountActivityItemId: record.items[0]?.id ?? record.id, _activityId: record.id });
+  Object.assign(request, { state: "REQUEST_COMPLETED", cancelable: false, modified: ctx.now(), accountActivityItemId: record.items[0]?.id ?? record.id, _activityId: record.id });
 }
 
 function syncDetails(ctx: Context, request: Obj): void {
@@ -176,7 +176,7 @@ function requestAccess(ctx: Context): Obj {
         existingRequests.push(tracking(identity, [open], open.accessRequestId));
         continue;
       }
-      const at = now();
+      const at = ctx.now();
       const request: Obj = {
         id: hexId(), accessRequestId, name: item.name, type, description: item.description ?? "", state: "EXECUTING", requestType, created: at, modified: at, requester: user(requester), requestedFor: user(identity), identityType: "HUMAN", approvalDetails: [], approvalIds: [], manualWorkItemDetails: null, errorMessages: null,
         cancelledRequestDetails: null, requesterComment: asked.comment ? { comment: asked.comment, created: at, author: user(requester) } : null, sodViolationContext: null, provisioningDetails: null, preApprovalTriggerDetails: null, startDate: asked.startDate ?? null, removeDate: asked.removeDate ?? null, cancelable: true,
@@ -198,12 +198,12 @@ function decide(ctx: Context, id: string, approved: boolean): void {
   const reviewer = user(identityOf(ctx.store, ctx.me));
   const comment = ctx.body?.comment ?? null;
   if (!approved && approval.commentRequiredWhenRejected && !comment) throw badRequest("A comment is required to reject this request.");
-  Object.assign(approval, { _state: approved ? "APPROVED" : "REJECTED", state: approved ? "APPROVED" : "REJECTED", reviewedBy: reviewer, reviewerComment: comment ? { comment, created: now(), author: reviewer } : null });
+  Object.assign(approval, { _state: approved ? "APPROVED" : "REJECTED", state: approved ? "APPROVED" : "REJECTED", reviewedBy: reviewer, reviewerComment: comment ? { comment, created: ctx.now(), author: reviewer } : null });
   ctx.collection(APPROVALS).update(approval);
   const request = ctx.require(REQUESTS, approval._requestId);
   if (approved) advance(ctx, request);
   else {
-    Object.assign(request, { state: "REJECTED", cancelable: false, modified: now() });
+    Object.assign(request, { state: "REJECTED", cancelable: false, modified: ctx.now() });
     syncDetails(ctx, request);
   }
 }
@@ -220,7 +220,7 @@ function close(ctx: Context, request: Obj, state: "CANCELLED" | "TERMINATED", co
     const approval = ctx.collection(APPROVALS).get(id);
     if (approval?._state === "PENDING") approval._state = "CANCELLED";
   }
-  Object.assign(request, { state, cancelable: false, modified: now(), cancelledRequestDetails: { comment, owner: user(identityOf(ctx.store, ctx.me)), modified: now() } });
+  Object.assign(request, { state, cancelable: false, modified: ctx.now(), cancelledRequestDetails: { comment, owner: user(identityOf(ctx.store, ctx.me)), modified: ctx.now() } });
   syncDetails(ctx, request);
 }
 
@@ -386,7 +386,7 @@ export const accessHandlers: Handlers = {
   "POST /access-request-approvals/{}/forward": (ctx) => {
     const approval = pending(ctx, ctx.params[0]!);
     const next = identityOf(ctx.store, ctx.body.newOwnerId);
-    approval.forwardHistory.push({ oldApproverName: approval.owner.name, newApproverName: next.name, comment: ctx.body.comment, modified: now(), forwarderName: identityOf(ctx.store, ctx.me).name, reassignmentType: "MANUAL_REASSIGNMENT" });
+    approval.forwardHistory.push({ oldApproverName: approval.owner.name, newApproverName: next.name, comment: ctx.body.comment, modified: ctx.now(), forwarderName: identityOf(ctx.store, ctx.me).name, reassignmentType: "MANUAL_REASSIGNMENT" });
     ctx.collection(APPROVALS).update(approval, { owner: user(next) });
     syncDetails(ctx, ctx.require(REQUESTS, approval._requestId));
     return accepted();
@@ -395,7 +395,7 @@ export const accessHandlers: Handlers = {
   "POST /sod-violations/predict": predict,
   "POST /sod-violations/check": (ctx) => {
     const { violationContexts } = predict(ctx);
-    return { requestId: uuid(), created: now(), violationContexts };
+    return { requestId: uuid(), created: ctx.now(), violationContexts };
   },
 
   "GET /workgroups/{}/members": (ctx) => ctx.page(ctx.collection(`/workgroups/${ctx.item("/workgroups").id}/members`).all()),

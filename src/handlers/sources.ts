@@ -1,14 +1,16 @@
 import { type Context, type Handlers, Reply, type Upload } from "../context.ts";
 import { parseCsv, toCsv } from "../csv.ts";
+import type { Emulator } from "../emulator.ts";
 import { badRequest, conflict, notFound, unsupported } from "../errors.ts";
 import { hasConnection } from "../incidents.ts";
-import { accountsOf, activity, correlate, entitlementsOfAccount, identityOf, newAccount, ref, setAccountDisabled, task } from "../model.ts";
+import type { JobKind } from "../jobs.ts";
+import { accountsOf, activity, correlate, entitlementsOfAccount, identityOf, newAccount, ref, reportTask, setAccountDisabled, startTask, task } from "../model.ts";
 import { applyPatch } from "../patch.ts";
-import { type Obj, hexId, now } from "../store.ts";
+import { type Obj, type Store, hexId } from "../store.ts";
 
 const source = (ctx: Context, index = 0) => ctx.item("/sources", index);
 const firstFile = (ctx: Context): Upload | undefined => Object.values(ctx.files)[0];
-const accountSchema = (ctx: Context, s: Obj) => ctx.collection(`/sources/${s.id}/schemas`).find((x) => x.name === "account");
+const accountSchema = (store: Store, s: Obj) => store.collection(`/sources/${s.id}/schemas`).find((x) => x.name === "account");
 
 function createSource(ctx: Context): Obj {
   const { name } = ctx.body;
@@ -16,13 +18,13 @@ function createSource(ctx: Context): Obj {
   const id = hexId();
   const isFile = /delimited/i.test(ctx.body.connector ?? "") || ctx.query.get("provisionAsCsv") === "true";
   const schema: Obj = {
-    id: hexId(), name: "account", nativeObjectType: "User", identityAttribute: "id", displayAttribute: "name", hierarchyAttribute: null, includePermissions: false, features: [], configuration: {}, created: now(), modified: now(),
+    id: hexId(), name: "account", nativeObjectType: "User", identityAttribute: "id", displayAttribute: "name", hierarchyAttribute: null, includePermissions: false, features: [], configuration: {}, created: ctx.now(), modified: ctx.now(),
     attributes: ["id", "name", "givenName", "familyName", "e-mail"].map((a) => ({ name: a, nativeName: null, type: "STRING", schema: null, description: "", isMulti: false, isEntitlement: false, isGroup: false, isManaged: false })),
   };
   ctx.collection(`/sources/${id}/schemas`).put(schema);
   const created = ctx.emulator.generic.create(ctx, "/sources", {
     id, type: isFile ? "DelimitedFile" : (ctx.body.type ?? ctx.body.connector), connectionType: isFile ? "file" : "direct", connectorName: ctx.body.connectorName ?? ctx.body.connector, connectorId: ctx.body.connector, connectorImplementationId: ctx.body.connector,
-    features: ctx.body.features ?? [], authoritative: ctx.body.authoritative ?? false, healthy: true, status: "SOURCE_STATE_HEALTHY", since: now(), deleteThreshold: ctx.body.deleteThreshold ?? 10,
+    features: ctx.body.features ?? [], authoritative: ctx.body.authoritative ?? false, healthy: true, status: "SOURCE_STATE_HEALTHY", since: ctx.now(), deleteThreshold: ctx.body.deleteThreshold ?? 10,
     schemas: ctx.body.schemas ?? [ref(schema, "CONNECTOR_SCHEMA")], connectorAttributes: ctx.body.connectorAttributes ?? {},
   });
   ctx.emulator.incidents.sourcesChanged();
@@ -45,9 +47,9 @@ function deleteSource(ctx: Context): Obj {
 }
 
 /** Finds the identity for an aggregated account with the source's correlation settings. */
-function matchIdentity(ctx: Context, s: Obj, attributes: Obj): Obj | undefined {
-  const rules = (ctx.store.value(`/sources/${s.id}/correlation-config`)?.attributeAssignments ?? []) as Obj[];
-  const identities = ctx.collection("/identities");
+function matchIdentity(store: Store, s: Obj, attributes: Obj): Obj | undefined {
+  const rules = (store.value(`/sources/${s.id}/correlation-config`)?.attributeAssignments ?? []) as Obj[];
+  const identities = store.collection("/identities");
   for (const { property, value } of rules) {
     const wanted = String(attributes[value] ?? "").toLowerCase();
     const found = wanted && identities.find((i) => String(i.attributes[property] ?? i[property] ?? "").toLowerCase() === wanted);
@@ -57,121 +59,191 @@ function matchIdentity(ctx: Context, s: Obj, attributes: Obj): Obj | undefined {
 }
 
 /** An authoritative source creates an identity for each account that matches nobody. */
-function createIdentity(ctx: Context, s: Obj, native: string, attributes: Obj): Obj {
+function createIdentity(store: Store, native: string, attributes: Obj): Obj {
   const pick = (...names: string[]) => names.map((n) => attributes[n]).find(Boolean) ?? "";
   const [firstname, lastname] = [pick("firstName", "givenName", "firstname"), pick("lastName", "familyName", "sn", "lastname")];
   const name = pick("displayName", "name") || `${firstname} ${lastname}`.trim() || native;
   const email = pick("email", "mail", "e-mail");
   const alias = pick("username", "login", "alias") || email.split("@")[0] || native;
-  const at = now();
-  return ctx.collection("/identities").put({
+  const at = store.now();
+  return store.collection("/identities").put({
     id: hexId(), name, created: at, modified: at, alias, emailAddress: email || null, processingState: null, identityStatus: "UNREGISTERED", managerRef: null, isManager: false, lastRefresh: at,
     attributes: { uid: alias, firstname, lastname, displayName: name, email, department: attributes.department, title: attributes.title, identificationNumber: native, cloudLifecycleState: "active" },
     lifecycleState: { stateName: "active", manuallyUpdated: false }, isProtected: false, processingDetails: null, _state: "ACTIVE", _grants: {},
   });
 }
 
-/**
- * What an aggregation gets done before an incident ends it: `count` of `total`, all of them without an incident.
- * `result` is how its task ends.
- */
-function progressOf(ctx: Context, s: Obj): { incident: boolean; failed: boolean; count: (total: number) => number; result: Parameters<typeof task>[3]; status: string } {
-  const incident = ctx.emulator.incidents.aggregation(s);
-  if (!incident) return { incident: false, failed: false, count: (total) => total, result: {}, status: "COMPLETED" };
-  const { outcome, atPercent, message } = incident;
-  const ends = {
-    fail: { status: "ERROR", text: "The aggregation failed.", aggregation: "TERMINATED" },
-    stop: { status: "TERMINATED", text: "The aggregation was terminated.", aggregation: "CANCELLED" },
-    stall: { status: "UNFINISHED", text: undefined, aggregation: "ACCOUNTS_COLLECTED" },
-  } as const;
-  const { status, text, aggregation } = ends[outcome];
-  const messages = [message ?? text].filter((m) => m !== undefined);
-  return { incident: true, failed: outcome === "fail", count: (total) => Math.floor((total * atPercent) / 100), result: { status, percent: atPercent, messages }, status: aggregation };
-}
+const accountsIn = (store: Store, s: Obj) => store.collection("/accounts").all().filter((a) => a.sourceId === s.id);
+const accountKey = (store: Store, s: Obj): string => accountSchema(store, s)?.identityAttribute ?? "id";
 
-/** Account aggregation. With a CSV file it loads the rows. Without one, it re-correlates what is there. */
-function aggregateAccounts(ctx: Context): Obj {
-  const s = source(ctx);
-  const accounts = ctx.collection("/accounts");
-  const existing = () => accounts.all().filter((a) => a.sourceId === s.id);
-  const file = firstFile(ctx);
-  let created = 0;
-  let updated = 0;
-  const progress = progressOf(ctx, s);
-  let total: number | undefined;
-  let processed: number | undefined;
-  if (file) {
-    let rows = parseCsv(file.content.toString("utf8"));
-    const schema = accountSchema(ctx, s);
-    const key = schema?.identityAttribute ?? "id";
-    const multi = new Set((schema?.attributes ?? []).filter((a: Obj) => a.isMulti).map((a: Obj) => a.name));
-    if (rows.length && !(key in rows[0]!)) throw badRequest(`The file has no "${key}" column, which is the identity attribute of the account schema.`);
-    if (progress.incident) {
-      const accountsIn = (part: typeof rows) => new Set(part.map((row) => row[key]).filter(Boolean)).size;
-      total = accountsIn(rows);
-      rows = rows.slice(0, progress.count(rows.length));
-      processed = accountsIn(rows);
+/** Creates or updates an account for each row. */
+function loadAccounts(store: Store, s: Obj, rows: Record<string, string>[]): { created: number; updated: number } {
+  const accounts = store.collection("/accounts");
+  const schema = accountSchema(store, s);
+  const key = accountKey(store, s);
+  const multi = new Set<string>((schema?.attributes ?? []).filter((a: Obj) => a.isMulti).map((a: Obj) => a.name));
+  const known = new Map(accountsIn(store, s).map((a) => [a.nativeIdentity, a]));
+  const seen = new Set<string>();
+  let [created, updated] = [0, 0];
+  for (const row of rows) {
+    const native = row[key]!;
+    if (!native) continue;
+    const attributes: Obj = {};
+    const account = known.get(native);
+    for (const [name, value] of Object.entries(row)) attributes[name] = multi.has(name) ? value.split(/[|;]/).filter(Boolean) : value;
+    // Rows that repeat an account add values to its multi-valued attributes.
+    if (account && seen.has(native)) for (const name of multi) attributes[name] = [...new Set([...(account.attributes[name] ?? []), ...(attributes[name] ?? [])])];
+    if (account) {
+      accounts.update(account, { attributes });
+      if (!seen.has(native)) updated++;
+    } else {
+      const identity = matchIdentity(store, s, attributes) ?? (s.authoritative ? createIdentity(store, native, attributes) : undefined);
+      const fresh = newAccount(store, s, identity, native, attributes, "AGGREGATED");
+      fresh.name = attributes[schema?.displayAttribute] || native;
+      known.set(native, accounts.put(fresh));
+      created++;
     }
-    const known = new Map(existing().map((a) => [a.nativeIdentity, a]));
-    for (const row of rows) {
-      const native = row[key]!;
-      if (!native) continue;
-      const attributes: Obj = {};
-      const account = known.get(native);
-      // Rows that repeat an account add values to its multi-valued attributes.
-      for (const [name, value] of Object.entries(row)) attributes[name] = multi.has(name) ? value.split(/[|;]/).filter(Boolean) : value;
-      if (account?._row === file) for (const name of multi as Set<string>) attributes[name] = [...new Set([...(account.attributes[name] ?? []), ...(attributes[name] ?? [])])];
-      if (account) {
-        accounts.update(account, { attributes });
-        if (account._row !== file) updated++;
-        account._row = file;
-      } else {
-        const identity = matchIdentity(ctx, s, attributes) ?? (s.authoritative ? createIdentity(ctx, s, native, attributes) : undefined);
-        const fresh = newAccount(ctx.store, s, identity, native, attributes, "AGGREGATED");
-        fresh.name = attributes[schema?.displayAttribute] || native;
-        fresh._row = file;
-        known.set(native, accounts.put(fresh));
-        created++;
-      }
-    }
-    for (const account of known.values()) delete account._row;
-    for (const account of existing()) account.hasEntitlements = entitlementsOfAccount(ctx.store, account).length > 0;
-    if (!progress.failed) s.accountsFile = { name: file.filename, key: null, uploadTime: now(), expiry: null, expired: false, bucket: null };
-  } else if (!progress.incident) {
-    for (const account of existing().filter((a) => a.uncorrelated)) correlate(account, matchIdentity(ctx, s, account.attributes));
+    seen.add(native);
   }
-  total ??= existing().length;
-  processed ??= progress.count(total);
-  const t = task(ctx.emulator, "Cloud Account Aggregation", s, { attributes: { appId: s.id, total, created, updated }, messages: [`${total} accounts, ${created} created, ${updated} updated`], ...progress.result });
-  ctx.store.setValue(`/account-aggregations/${t.id}/status`, {
-    start: t.created, status: progress.status,
-    // SailPoint gives the counts only in these two states.
-    ...(["COMPLETED", "ACCOUNTS_COLLECTED"].includes(progress.status) && { totalAccounts: total, processedAccounts: processed, totalAccountsMarkedForDeletion: 0, deletedAccounts: 0, totalIdentities: total, processedIdentities: processed }),
-  });
-  return { success: true, task: { ...legacyTask(t), attributes: { appId: s.id, optimizedAggregation: "enabled" } } };
+  for (const account of accountsIn(store, s)) account.hasEntitlements = entitlementsOfAccount(store, account).length > 0;
+  return { created, updated };
 }
 
-function aggregateEntitlements(ctx: Context): Obj {
-  const s = source(ctx);
-  const file = firstFile(ctx);
-  const entitlements = ctx.collection("/entitlements");
-  const type = ctx.query.get("objectType") ?? "group";
-  const attribute = accountSchema(ctx, s)?.attributes?.find((a: Obj) => a.isEntitlement)?.name ?? "groups";
-  const progress = progressOf(ctx, s);
-  const rows = file ? parseCsv(file.content.toString("utf8")) : [];
-  for (const row of rows.slice(0, progress.count(rows.length))) {
+function loadEntitlements(store: Store, s: Obj, rows: Record<string, string>[], type: string): void {
+  const entitlements = store.collection("/entitlements");
+  const attribute = accountSchema(store, s)?.attributes?.find((a: Obj) => a.isEntitlement)?.name ?? "groups";
+  for (const row of rows) {
     const value = row.value || row.id || row.name;
     if (!value) continue;
     const found = entitlements.find((e) => e.source.id === s.id && e.value === value);
     const fields = { name: row.displayName || row.name || value, description: row.description ?? null, attributes: row };
     if (found) entitlements.update(found, fields);
     else {
-      const at = now();
+      const at = store.now();
       entitlements.put({ id: hexId(), ...fields, attribute, value, sourceSchemaObjectType: type, privileged: false, privilegeLevel: { direct: "NONE", effective: "NONE" }, tags: null, cloudGoverned: false, requestable: false, owner: s.owner, additionalOwners: null, manuallyUpdatedFields: null, accessModelMetadata: { attributes: [] }, created: at, modified: at, source: ref(s, "SOURCE"), segments: [], directPermissions: [] });
     }
   }
-  return legacyTask(task(ctx.emulator, "Cloud Group Aggregation", s, progress.result));
 }
+
+/**
+ * One stretch of an aggregation: it moves from one percentage to another, then ends as `outcome` says.
+ * A stalled one that goes on has a second stretch, which starts when the stall is over.
+ */
+interface Aggregation {
+  task: string;
+  source: string;
+  /** Set for entitlements only. */
+  objectType?: string;
+  csv?: string | undefined;
+  outcome: "done" | "fail" | "stop" | "stall";
+  message?: string | undefined;
+  /** How long the stall lasts. Without it, for ever. */
+  stallMs?: number | undefined;
+  /** How long it takes from 0 to 100%, without the stall. */
+  fullMs: number;
+  from: number;
+  to: number;
+  begins: number;
+  /** Accounts that the first stretch created. */
+  created: number;
+}
+
+const ENDS = {
+  done: { status: "SUCCESS", text: undefined, aggregation: "COMPLETED" },
+  fail: { status: "ERROR", text: "The aggregation failed.", aggregation: "TERMINATED" },
+  stop: { status: "TERMINATED", text: "The aggregation was terminated.", aggregation: "CANCELLED" },
+  stall: { status: undefined, text: undefined, aggregation: "ACCOUNTS_COLLECTED" },
+} as const;
+
+const aggregationStatus = (id: string) => `/account-aggregations/${id}/status`;
+
+function startStretch(emulator: Emulator, a: Aggregation): void {
+  const wait = a.begins - emulator.store.clock.time;
+  emulator.jobs.start("aggregation", a, wait + Math.round((a.fullMs * (a.to - a.from)) / 100));
+}
+
+/** Starts an aggregation. The incidents that are on now decide how it goes. */
+function startAggregation(ctx: Context, s: Obj, name: string, attributes: Obj, what: { objectType?: string }): Obj {
+  const { emulator, store } = ctx;
+  const incident = emulator.incidents.aggregation(s);
+  const file = firstFile(ctx);
+  const t = startTask(emulator, name, s, attributes);
+  if (!what.objectType) {
+    store.setValue(aggregationStatus(t.id), { start: t.created, status: "STARTED" });
+    if (file && incident?.outcome !== "fail") s.accountsFile = { name: file.filename, key: null, uploadTime: store.now(), expiry: null, expired: false, bucket: null };
+  }
+  startStretch(emulator, {
+    ...what, task: t.id, source: s.id, csv: file?.content.toString("utf8"), outcome: incident?.outcome ?? "done", message: incident?.message, stallMs: incident?.stallMs,
+    fullMs: emulator.config.jobSeconds * 1000, from: 0, to: incident ? incident.atPercent : 100, begins: store.clock.time, created: 0,
+  });
+  return t;
+}
+
+function endStretch(emulator: Emulator, data: Obj): void {
+  const { store } = emulator;
+  const a = data as Aggregation;
+  const t = store.collection("/task-status").get(a.task);
+  const report = (status: string, counts: Obj = {}) => {
+    const path = aggregationStatus(a.task);
+    if (store.value(path)) store.setValue(path, { start: store.value(path).start, status, ...counts });
+  };
+  // Changing the task's completion status is how SailPoint's API ends one early.
+  if (!t || t.completionStatus) return report("CANCELLED");
+  const s = store.collection("/sources").get(a.source);
+  if (!s) {
+    reportTask(emulator, t, { status: "TERMINATED", percent: t.percentComplete, messages: ["The source was deleted."] });
+    return report("TERMINATED");
+  }
+
+  const rows = a.csv === undefined ? undefined : parseCsv(a.csv);
+  // The second stretch reads the file from the start, because rows can add to an account of an earlier row.
+  const part = rows?.slice(0, Math.floor((rows.length * a.to) / 100)) ?? [];
+  const { status, text, aggregation } = ENDS[a.outcome];
+  const messages = [a.message ?? text].filter((m) => m !== undefined);
+  let created = 0;
+  if (a.objectType) {
+    loadEntitlements(store, s, part, a.objectType);
+    reportTask(emulator, t, { status, percent: a.to, messages });
+  } else {
+    const loaded = part.length ? loadAccounts(store, s, part) : { created: 0, updated: 0 };
+    created = a.created + loaded.created;
+    const updated = Math.max(0, loaded.updated - a.created);
+    if (a.outcome === "done" && !rows) for (const account of accountsIn(store, s).filter((x) => x.uncorrelated)) correlate(account, matchIdentity(store, s, account.attributes));
+    const distinct = (list: Record<string, string>[]) => new Set(list.map((row) => row[accountKey(store, s)]).filter(Boolean)).size;
+    const all = accountsIn(store, s).length;
+    const [total, processed] = a.outcome === "done" ? [all, all] : rows ? [distinct(rows), distinct(part)] : [all, Math.floor((all * a.to) / 100)];
+    reportTask(emulator, t, { status, percent: a.to, messages: a.outcome === "done" ? [`${total} accounts, ${created} created, ${updated} updated`] : messages, attributes: { appId: s.id, total, created, updated } });
+    // SailPoint gives the counts only in these two states.
+    report(aggregation, ["COMPLETED", "ACCOUNTS_COLLECTED"].includes(aggregation) ? { totalAccounts: total, processedAccounts: processed, totalAccountsMarkedForDeletion: 0, deletedAccounts: 0, totalIdentities: total, processedIdentities: processed } : {});
+  }
+  if (a.outcome === "stall" && a.stallMs !== undefined) {
+    startStretch(emulator, { ...a, outcome: "done", message: undefined, from: a.to, to: 100, begins: store.clock.time + a.stallMs, created });
+  }
+}
+
+export const aggregationJob: JobKind = {
+  run: endStretch,
+  progress(emulator, { due, data }) {
+    const { from, to, begins, task: id } = data as Aggregation;
+    const t = emulator.store.collection("/task-status").get(id);
+    if (!t || t.completionStatus) return;
+    const { time } = emulator.store.clock;
+    const percent = time <= begins ? from : Math.floor(from + ((to - from) * (time - begins)) / (due - begins));
+    if (percent !== t.percentComplete) reportTask(emulator, t, { percent });
+  },
+};
+
+/** Account aggregation. With a CSV file it loads the rows. Without one, it re-correlates what is there. */
+function aggregateAccounts(ctx: Context): Obj {
+  const s = source(ctx);
+  const [row] = parseCsv(firstFile(ctx)?.content.toString("utf8") ?? "");
+  const key = accountKey(ctx.store, s);
+  if (row && !(key in row)) throw badRequest(`The file has no "${key}" column, which is the identity attribute of the account schema.`);
+  const t = startAggregation(ctx, s, "Cloud Account Aggregation", { appId: s.id }, {});
+  return { success: true, task: { ...legacyTask(t), attributes: { appId: s.id, optimizedAggregation: "enabled" } } };
+}
+
+const aggregateEntitlements = (ctx: Context): Obj => legacyTask(startAggregation(ctx, source(ctx), "Cloud Group Aggregation", {}, { objectType: ctx.query.get("objectType") || "group" }));
 
 /** Aggregation endpoints answer with an older task format. */
 const legacyTask = (t: Obj): Obj => ({
@@ -209,12 +281,12 @@ const manyFor = (disabled: boolean) => (ctx: Context) =>
 function createAccount(ctx: Context): Obj {
   const { sourceId, ...attributes } = ctx.body.attributes ?? {};
   const s = ctx.require("/sources", sourceId);
-  const key = accountSchema(ctx, s)?.identityAttribute ?? "id";
+  const key = accountSchema(ctx.store, s)?.identityAttribute ?? "id";
   const native = attributes[key];
   if (!native) throw badRequest(`attributes.${key} is required: it is the identity attribute of the source "${s.name}".`);
   const accounts = ctx.collection("/accounts");
   if (accounts.find((a) => a.sourceId === s.id && a.nativeIdentity === native)) throw badRequest(`The account "${native}" already exists on "${s.name}".`);
-  const identity = matchIdentity(ctx, s, attributes) ?? (s.authoritative ? createIdentity(ctx, s, native, attributes) : undefined);
+  const identity = matchIdentity(ctx.store, s, attributes) ?? (s.authoritative ? createIdentity(ctx.store, native, attributes) : undefined);
   accounts.put(newAccount(ctx.store, s, identity, native, attributes, "PROVISIONED"));
   return accepted(task(ctx.emulator, "Create Account", s));
 }
@@ -277,7 +349,7 @@ export const sourceHandlers: Handlers = {
     const s = source(ctx);
     return {
       identityProfiles: ctx.collection("/identity-profiles").all().filter((p) => p.authoritativeSource?.id === s.id).map((p) => ({ id: p.id, name: p.name, identityCount: p.identityCount ?? 0 })),
-      credentialProfiles: [], sourceAttributes: (accountSchema(ctx, s)?.attributes ?? []).map((a: Obj) => a.name), mappingProfiles: [],
+      credentialProfiles: [], sourceAttributes: (accountSchema(ctx.store, s)?.attributes ?? []).map((a: Obj) => a.name), mappingProfiles: [],
       dependentCustomTransforms: ctx.collection("/transforms").all().filter((t) => JSON.stringify(t).includes(JSON.stringify(s.name))), dependentApps: [], missingDependents: [],
     };
   },

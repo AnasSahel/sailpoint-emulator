@@ -6,7 +6,7 @@ import type { Emulator } from "./emulator.ts";
 import { ApiError } from "./errors.ts";
 import { PackError, type Shape, check, fields, isObject } from "./pack.ts";
 import type { Json } from "./schema.ts";
-import { type Obj, now } from "./store.ts";
+import { type Obj } from "./store.ts";
 
 /** Something that goes wrong in the tenant, read from one JSON file. incidents/README.md explains the format. */
 export interface Incident {
@@ -41,6 +41,8 @@ interface AggregationEffect {
   source?: string;
   outcome: "fail" | "stall" | "stop";
   atPercent?: number;
+  /** How long a stall lasts. Without it, for ever. */
+  seconds?: number;
   message?: string;
 }
 
@@ -65,6 +67,8 @@ const FORMAT = 1;
 const STATE = "/_incidents";
 const BUNDLED = fileURLToPath(new URL("../incidents/", import.meta.url));
 const MAX_DELAY = 10 * 60 * 1000;
+/** A year, in seconds. */
+const MAX_STALL = 365 * 86_400;
 
 /** The incidents that come with the emulator. */
 export const bundledIncidents = (): string[] => readdirSync(BUNDLED).filter((file) => file.endsWith(".json")).map((file) => basename(file, ".json")).sort();
@@ -75,7 +79,7 @@ const EFFECTS: Record<string, Shape> = {
     type: "text", "method?": { oneOf: ["GET", "POST", "PUT", "PATCH", "DELETE"] }, "path?": "text", "status?": "number", "retryAfter?": "number", "delayMs?": "number", "times?": "number",
   }),
   connection: fields({ type: "text", "source?": "text", message: "text" }),
-  aggregation: fields({ type: "text", "source?": "text", outcome: { oneOf: ["fail", "stall", "stop"] }, "atPercent?": "number", "message?": "text" }),
+  aggregation: fields({ type: "text", "source?": "text", outcome: { oneOf: ["fail", "stall", "stop"] }, "atPercent?": "number", "seconds?": "number", "message?": "text" }),
 };
 
 /** Checks what can be known without a tenant. */
@@ -105,6 +109,8 @@ function parse(value: Json): Incident {
     } else if (effect.type === "aggregation") {
       if ((effect.outcome === "fail") !== (effect.atPercent === undefined)) throw new PackError(`${at}: atPercent goes with "stall" and "stop", which need it, and not with "fail".`);
       whole("atPercent", 0, 99);
+      if (effect.seconds !== undefined && effect.outcome !== "stall") throw new PackError(`${at}.seconds goes with "stall" only.`);
+      whole("seconds", 1, MAX_STALL);
     }
   });
   return value;
@@ -243,11 +249,11 @@ export class Incidents {
   }
 
   /** How an aggregation of this source goes wrong, or undefined when it does not. */
-  aggregation(source: Obj): { outcome: "fail" | "stall" | "stop"; atPercent: number; message?: string | undefined } | undefined {
+  aggregation(source: Obj): { outcome: "fail" | "stall" | "stop"; atPercent: number; stallMs?: number | undefined; message?: string | undefined } | undefined {
     const effect = effectsOn(this.#state, source).find((e) => e.type === "aggregation" || hasConnection(source));
     if (!effect) return undefined;
     if (effect.type === "connection") return { outcome: "fail", atPercent: 0, message: effect.message };
-    return { outcome: effect.outcome, atPercent: effect.atPercent ?? 0, message: effect.message };
+    return { outcome: effect.outcome, atPercent: effect.atPercent ?? 0, stallMs: effect.seconds === undefined ? undefined : effect.seconds * 1000, message: effect.message };
   }
 
   /** Call this when a source was added. */
@@ -266,13 +272,13 @@ export class Incidents {
       const connector = source.connectorAttributes;
       if (before) {
         const { connectorHealthy, ...health } = before;
-        Object.assign(source, health, { since: now() });
+        Object.assign(source, health, { since: this.#emulator.store.now() });
         if (connectorHealthy !== undefined && connector) connector.healthy = connectorHealthy;
         delete state.broken[source.id];
       } else {
         state.broken[source.id] = { healthy: source.healthy, status: source.status, connectorHealthy: connector?.healthy };
         // The specs do not say how SOURCE_STATE_ERROR_SOURCE and SOURCE_STATE_FAILURE_SOURCE differ, see docs/known-gaps.md.
-        Object.assign(source, { healthy: false, status: "SOURCE_STATE_ERROR_SOURCE", since: now() });
+        Object.assign(source, { healthy: false, status: "SOURCE_STATE_ERROR_SOURCE", since: this.#emulator.store.now() });
         if (connector?.healthy !== undefined) connector.healthy = false;
       }
     }

@@ -8,7 +8,7 @@ Each file here is something that goes wrong. Your own can be anywhere.
 | While running | `POST /_emulator/incidents/api-down`. `DELETE` turns it off |
 | Your own, while running | `POST /_emulator/incidents` with the file as the JSON body. The answer has its `id`, which `DELETE` needs |
 
-These come with the emulator: `rate-limited`, `api-down`, `slow-api`, `expired-credentials`, `aggregation-fails`, `aggregation-stalls`, `aggregation-stops`, `maintenance`.
+These come with the emulator: `rate-limited`, `api-down`, `slow-api`, `expired-credentials`, `aggregation-fails`, `aggregation-stalls`, `aggregation-slow`, `aggregation-stops`, `maintenance`.
 
 ## The file
 
@@ -51,7 +51,9 @@ A direct source no longer accepts its credentials. It turns unhealthy, its conne
 |---|---|
 | `fail` | With an error. Nothing changes |
 | `stop` | Terminated at `atPercent`. That part of the CSV rows stays loaded |
-| `stall` | Never. It stays at `atPercent`, also after the incident is turned off. The next one works |
+| `stall` | It stays at `atPercent` for `seconds`, then loads the rest and succeeds. Without `seconds` it never ends. Turning the incident off changes the next aggregation, not this one |
+
+`seconds` is time on the tenant's clock, up to a year. `POST /_emulator/clock` skips it. With `--job-seconds`, getting to `atPercent` takes its share of that time.
 
 It covers accounts and entitlements. Without `source`, it covers all sources. `message` is what the task says. Without a CSV there is nothing new to load, so only the numbers show how far it got.
 

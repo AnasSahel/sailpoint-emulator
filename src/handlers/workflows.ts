@@ -3,7 +3,7 @@ import type { Context, Handler, Handlers } from "../context.ts";
 import { badRequest } from "../errors.ts";
 import { ref, identityOf } from "../model.ts";
 import type { Json } from "../schema.ts";
-import { type Obj, hexId, now, uuid } from "../store.ts";
+import { type Obj, hexId, uuid } from "../store.ts";
 
 const workflow = (ctx: Context) => ctx.item("/workflows");
 const MAX_STEPS = 200;
@@ -51,10 +51,10 @@ function holds(choice: Obj, data: Obj): boolean {
  */
 function run(ctx: Context, w: Obj, input: Json): Obj {
   const history: Obj[] = [];
-  const add = (type: string, attributes: Obj = {}) => history.push({ type, timestamp: now(), attributes });
+  const add = (type: string, attributes: Obj = {}) => history.push({ type, timestamp: ctx.now(), attributes });
   const data: Obj = { trigger: input ?? {} };
   const { start, steps = {} } = w.definition ?? {};
-  const startTime = now();
+  const startTime = ctx.now();
   add("WorkflowExecutionScheduled", {});
   add("WorkflowExecutionStarted", { input: input ?? {} });
 
@@ -77,7 +77,7 @@ function run(ctx: Context, w: Obj, input: Json): Obj {
   if (problem) status = "Failed";
   add(problem ? "WorkflowExecutionFailed" : "WorkflowExecutionCompleted", problem ? { failure: problem } : {});
 
-  const execution = ctx.collection("/workflow-executions").put({ id: uuid(), workflowId: w.id, requestId: hexId(), startTime, closeTime: now(), status, _history: history });
+  const execution = ctx.collection("/workflow-executions").put({ id: uuid(), workflowId: w.id, requestId: hexId(), startTime, closeTime: ctx.now(), status, _history: history });
   ctx.collection("/workflows").update(w, { executionCount: (w.executionCount ?? 0) + 1, failureCount: (w.failureCount ?? 0) + (problem ? 1 : 0) });
   return execution;
 }
@@ -134,7 +134,7 @@ export const workflowHandlers: Handlers = {
     const w = workflow(ctx);
     const client = ctx.collection("/oauth-clients").put({
       id: hexId(), name: `Workflow ${w.name}`, businessName: null, homepageUrl: null, description: `External trigger of ${w.name}`, accessTokenValiditySeconds: 749, refreshTokenValiditySeconds: 86_400, redirectUris: null, grantTypes: ["CLIENT_CREDENTIALS"],
-      accessType: "OFFLINE", type: "CONFIDENTIAL", internal: false, enabled: true, strongAuthSupported: false, claimsSupported: false, created: now(), modified: now(), scope: ["sp:workflow-execute:external"], _secret: randomBytes(32).toString("hex"),
+      accessType: "OFFLINE", type: "CONFIDENTIAL", internal: false, enabled: true, strongAuthSupported: false, claimsSupported: false, created: ctx.now(), modified: ctx.now(), scope: ["sp:workflow-execute:external"], _secret: randomBytes(32).toString("hex"),
     });
     return { id: client.id, secret: client._secret, url: `/workflows/execute/external/${w.id}` };
   },

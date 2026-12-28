@@ -14,10 +14,13 @@ const isObject = (v: unknown): v is Record<string, Json> => typeof v === "object
 /** Works on the trimmed OpenAPI schemas: shape a stored object for a response, sample one, or check one. */
 export class Schemas {
   readonly #nodes: SchemaNode[];
+  readonly #now: () => string;
   readonly #merged = new Map<number, Merged>();
 
-  constructor(nodes: SchemaNode[]) {
+  /** `now` gives the tenant's time, for dates that an answer needs and nobody set. */
+  constructor(nodes: SchemaNode[], now: () => string) {
     this.#nodes = nodes;
+    this.#now = now;
   }
 
   /** Folds `allOf` branches into one node. */
@@ -120,7 +123,7 @@ export class Schemas {
       case "number":
         return 0;
       case "string":
-        if (node.format === "date-time") return new Date().toISOString();
+        if (node.format === "date-time") return this.#now();
         return node.example === undefined ? "" : String(node.example);
       default:
         return {};

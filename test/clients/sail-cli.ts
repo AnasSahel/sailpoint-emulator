@@ -57,6 +57,19 @@ test("configuration export and import", async () => {
   assert.equal(saved("imported")[0].results.SOURCE.importedObjects.length, 4);
 });
 
+test("an export that takes time is waited for", async () => {
+  const usual = server;
+  server = await listen({ jobSeconds: 3 });
+  try {
+    // sail asks again every 5 seconds.
+    assert.match(await sail("spconfig", "export", "-i", "TRANSFORM", "--wait", "-f", "slow"), /IN_PROGRESS.*checking again/);
+    assert.ok(saved("slow")[0].objects.length > 0);
+  } finally {
+    server.close();
+    server = usual;
+  }
+});
+
 test("SaaS connectors", async () => {
   await sail("connectors", "create", "demo");
   const id = idOf("/platform-connectors", "demo");

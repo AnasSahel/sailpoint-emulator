@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import type { Caller } from "./context.ts";
 import type { Emulator } from "./emulator.ts";
 import { ApiError, unauthorized } from "./errors.ts";
-import { type Obj, now, uuid } from "./store.ts";
+import { type Obj, uuid } from "./store.ts";
 
 /** Fixed credentials. The CLI wants a 32-character ID and a 64-character secret. */
 export const DEFAULT_CLIENT_ID = "sailpoint-emulator-client-000001";
@@ -58,13 +58,13 @@ export class Auth {
     if (id === "sailapps") return { scopes: all, redirectUris: ["https://developer.sailpoint.com/sailapps"] };
     const pat = store.collection("/personal-access-tokens").get(id);
     if (pat && pat.id === id) {
-      if (pat.expirationDate && Date.parse(pat.expirationDate) < Date.now()) throw oauthError(401, "invalid_client", "Personal access token has expired");
-      pat.lastUsed = now();
+      if (pat.expirationDate && Date.parse(pat.expirationDate) < this.#emulator.store.clock.time) throw oauthError(401, "invalid_client", "Personal access token has expired");
+      pat.lastUsed = this.#emulator.store.now();
       return { secret: pat._secret, identityId: pat.owner?.id ?? adminId, scopes: pat.scope ?? all, seconds: pat.accessTokenValiditySeconds };
     }
     const client = store.collection("/oauth-clients").get(id);
     if (!client || client.id !== id || client.enabled === false) return undefined;
-    client.lastUsed = now();
+    client.lastUsed = this.#emulator.store.now();
     return { secret: client._secret, scopes: client.scope ?? all, redirectUris: client.redirectUris ?? [], seconds: client.accessTokenValiditySeconds };
   }
 

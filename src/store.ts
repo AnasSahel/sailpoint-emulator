@@ -1,10 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { Clock } from "./clock.ts";
 import type { Json } from "./schema.ts";
 
 export type Obj = Record<string, Json>;
 
-export const now = () => new Date().toISOString();
 export const hexId = () => randomBytes(16).toString("hex");
 export const uuid = () => randomUUID();
 /** A stable ID, so the seed data has the same IDs on every start and tests can hard-code them. */
@@ -16,11 +16,13 @@ export class Collection {
   readonly path: string;
   readonly #items: Map<string, Obj>;
   readonly #touch: () => void;
+  readonly #now: () => string;
 
-  constructor(path: string, items: Map<string, Obj>, touch: () => void) {
+  constructor(path: string, items: Map<string, Obj>, touch: () => void, now: () => string) {
     this.path = path;
     this.#items = items;
     this.#touch = touch;
+    this.#now = now;
   }
 
   all(): Obj[] {
@@ -51,7 +53,7 @@ export class Collection {
   /** Changes an item in place and stamps `modified`. */
   update(item: Obj, changes: Obj = {}): Obj {
     Object.assign(item, changes);
-    if ("modified" in item || "created" in item) item.modified = now();
+    if ("modified" in item || "created" in item) item.modified = this.#now();
     this.#touch();
     return item;
   }
@@ -70,6 +72,7 @@ const keyOf = (item: Obj): string => String(item.id ?? item.key ?? item.name ?? 
 
 /** All emulator state. Plain JSON in memory, optionally mirrored to a file. */
 export class Store {
+  readonly clock = new Clock(this);
   #collections = new Map<string, Map<string, Obj>>();
   #values = new Map<string, Json>();
   readonly #file: string | undefined;
@@ -89,7 +92,12 @@ export class Store {
   collection(path: string): Collection {
     let items = this.#collections.get(path);
     if (!items) this.#collections.set(path, (items = new Map()));
-    return new Collection(path, items, () => this.#changed());
+    return new Collection(path, items, () => this.#changed(), () => this.now());
+  }
+
+  /** The tenant's time, as the API writes it. */
+  now(): string {
+    return new Date(this.clock.time).toISOString();
   }
 
   has(path: string): boolean {
