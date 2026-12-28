@@ -16,3 +16,4 @@ Date: 2026-12-28. Decided by Anas.
 
 - Some SDK and `sail` calls that seemed to work now fail, for example uploading a connector customizer.
 - To support one of these operations, add a handler for it in `src/handlers/`.
+- Update: testing a source connection, the example above, has a handler since [decision 3](0003-incident-packs.md).

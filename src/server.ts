@@ -1,8 +1,10 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { type IncomingMessage, type RequestListener, type Server, createServer as createHttp } from "node:http";
 import { createServer as createHttps } from "node:https";
 import type { Upload } from "./context.ts";
 import { type ApiResponse, Emulator } from "./emulator.ts";
-import { ApiError, badRequest } from "./errors.ts";
+import { ApiError, badRequest, notFound } from "./errors.ts";
+import { PackError } from "./pack.ts";
 import type { Json } from "./schema.ts";
 
 const MAX_BODY = 50 * 1024 * 1024;
@@ -57,6 +59,33 @@ async function readBody(request: IncomingMessage): Promise<Parsed> {
 
 const json = (status: number, body: Json): ApiResponse => ({ status, headers: {}, body });
 
+/** Turns incidents on and off. Like all of `/_emulator`, no incident can break it. */
+function incidents(emulator: Emulator, method: string, pathname: string, body: Json): ApiResponse {
+  const [, encoded] = /^\/_emulator\/incidents\/([^/]+)$/.exec(pathname) ?? [];
+  let id: string | undefined;
+  try {
+    id = encoded && decodeURIComponent(encoded);
+  } catch {
+    throw badRequest("The name of the incident is malformed.");
+  }
+  try {
+    if (id === undefined && pathname === "/_emulator/incidents") {
+      if (method === "GET") return json(200, { active: emulator.incidents.list(), available: emulator.incidents.available() });
+      if (method === "POST") return json(200, emulator.incidents.turnOnCustom(body));
+    } else if (id !== undefined) {
+      if (method === "POST") return json(200, emulator.incidents.turnOn(id));
+      if (method === "DELETE") {
+        if (!emulator.incidents.turnOff(id)) throw notFound(`The incident "${id}" is not on.`);
+        return json(200, { status: "off" });
+      }
+    }
+  } catch (error) {
+    if (error instanceof PackError) throw badRequest(error.message);
+    throw error;
+  }
+  throw notFound(`No such endpoint: ${method} ${pathname}`);
+}
+
 async function route(emulator: Emulator, request: IncomingMessage, url: URL): Promise<ApiResponse> {
   const { body, fields, files } = await readBody(request);
   const method = request.method ?? "GET";
@@ -81,6 +110,7 @@ async function route(emulator: Emulator, request: IncomingMessage, url: URL): Pr
       emulator.store.restore(body);
       return json(200, { status: "restored" });
   }
+  if (/^\/_emulator\/incidents(\/|$)/.test(url.pathname)) return incidents(emulator, method, url.pathname, body);
   return emulator.handle({ method, pathname: url.pathname, query: url.searchParams, headers: request.headers as Record<string, string | undefined>, body, files });
 }
 
@@ -99,11 +129,12 @@ export function createServer(emulator: Emulator, options: ServerOptions = {}): S
         result = json(500, { detailCode: "500.0 Internal fault", trackingId: "", messages: [{ locale: "en-US", localeOrigin: "DEFAULT", text: `The emulator failed: ${(error as Error).message}` }], causes: [] });
       }
     }
+    if (result.delayMs) await sleep(result.delayMs);
     const { status, headers, body } = result;
     const payload = body === undefined || status === 204 ? undefined : Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
     response.writeHead(status, { ...(payload && { "Content-Type": "application/json", "Content-Length": String(payload.length) }), ...headers });
     response.end(payload);
-    options.log?.(`${request.method} ${request.url?.split("?")[0]} ${status} ${(performance.now() - started).toFixed(0)}ms${headers["X-Emulator-Fidelity"] === "sample" ? " (sample)" : ""}`);
+    options.log?.(`${request.method} ${request.url?.split("?")[0]} ${status} ${(performance.now() - started).toFixed(0)}ms${headers["X-Emulator-Fidelity"] === "sample" ? " (sample)" : ""}${headers["X-Emulator-Incident"] ? ` (incident: ${headers["X-Emulator-Incident"]})` : ""}`);
   };
   return options.tls ? createHttps(options.tls, listener) : createHttp(listener);
 }

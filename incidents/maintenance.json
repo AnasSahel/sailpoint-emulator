@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "name": "Maintenance",
+  "version": "1.0.0",
+  "description": "Reads work, and every write gets a 503. Searches too, because they are a POST",
+  "effects": [
+    { "type": "request", "method": "POST", "status": 503 },
+    { "type": "request", "method": "PUT", "status": 503 },
+    { "type": "request", "method": "PATCH", "status": 503 },
+    { "type": "request", "method": "DELETE", "status": 503 }
+  ]
+}

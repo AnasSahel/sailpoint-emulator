@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "Slow API",
+  "version": "1.0.0",
+  "description": "Every answer takes 3 seconds longer",
+  "effects": [
+    { "type": "request", "delayMs": 3000 }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "Aggregation fails",
+  "version": "1.0.0",
+  "description": "Every aggregation ends in an error and changes nothing",
+  "effects": [
+    { "type": "aggregation", "outcome": "fail" }
+  ]
+}

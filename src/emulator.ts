@@ -6,6 +6,7 @@ import { ApiError, badRequest, forbidden } from "./errors.ts";
 import { lookup } from "./filter.ts";
 import { type Fidelity, GenericEngine } from "./generic.ts";
 import { extraOperations, fixedAnswers, handlers } from "./handlers/index.ts";
+import { Incidents } from "./incidents.ts";
 import { DEFAULT_COMPANY, type Pack, PackError, loadPack } from "./pack.ts";
 import { Router } from "./router.ts";
 import { type Json, Schemas } from "./schema.ts";
@@ -22,13 +23,15 @@ export interface Config {
   dataFile?: string | undefined;
   /** Start without the company's people and access, only the admin identity. */
   empty: boolean;
+  /** What goes wrong from the start: names of files in incidents/, or paths. */
+  incidents: string[];
   /** Requests allowed per token in 10 seconds. SailPoint allows 100. 0 turns it off. */
   rateLimit: number;
   /** Reject experimental endpoints when the X-SailPoint-Experimental header is missing. */
   enforceExperimental: boolean;
 }
 
-export const defaults: Omit<Config, "org"> = { company: DEFAULT_COMPANY, pod: "emulator", empty: false, rateLimit: 0, enforceExperimental: false };
+export const defaults: Omit<Config, "org"> = { company: DEFAULT_COMPANY, pod: "emulator", empty: false, incidents: [], rateLimit: 0, enforceExperimental: false };
 
 export interface ApiRequest {
   method: string;
@@ -45,6 +48,8 @@ export interface ApiResponse {
   /** JSON value, or a Buffer for files. */
   body?: Json;
   operation?: Operation;
+  /** How long whoever serves this must wait before answering. */
+  delayMs?: number;
 }
 
 /** The emulated tenant. It has no HTTP in it, so tests and other servers can call `handle` directly. */
@@ -56,6 +61,7 @@ export class Emulator {
   readonly schemas: Schemas;
   readonly router: Router;
   readonly auth: Auth;
+  readonly incidents: Incidents;
   readonly adminId = stableId("identity:slpt.admin");
   readonly tenantId: string;
   readonly generic: GenericEngine;
@@ -71,20 +77,24 @@ export class Emulator {
     this.router = new Router([...catalog.operations, ...extraOperations]);
     this.generic = new GenericEngine(this.schemas, this.router);
     this.auth = new Auth(this);
-    // In memory first, so that a company with a mistake in it never touches the data file.
+    this.incidents = new Incidents(this, this.config.incidents);
+    // In memory first, so that a company or an incident with a mistake in it never touches the data file.
     this.store = new Store();
     this.reset();
     const fresh = this.store.snapshot();
     this.store = new Store(this.config.dataFile);
-    if (!this.store.load()) this.store.restore(fresh);
+    const loaded = this.store.load();
+    if (!loaded) this.store.restore(fresh);
     const saved = this.store.value("/_company")?.name;
     if (this.pack && saved && saved !== this.pack.name) throw new PackError(`${this.config.dataFile} holds the company "${saved}", not "${this.pack.name}". Choose that company, or another data file.`);
+    if (loaded) this.incidents.start();
   }
 
-  /** Back to the chosen company. */
+  /** Back to the company and the incidents chosen at start. */
   reset(): void {
     this.store.clear();
     seed(this, this.pack);
+    this.incidents.start();
   }
 
   lookup(item: Obj, path: string): Json {
@@ -94,15 +104,17 @@ export class Emulator {
   handle(request: ApiRequest): ApiResponse {
     const requestId = randomUUID().replaceAll("-", "");
     const headers: Record<string, string> = { "SLPT-Request-ID": requestId };
+    const late: { delayMs?: number } = {};
     try {
-      return this.#dispatch(request, headers);
+      return { ...this.#dispatch(request, headers, late), ...late };
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
-      return { status: error.status, headers: { ...headers, ...(error.status === 429 && { "Retry-After": "10" }), ...(error.status === 501 && { "X-Emulator-Fidelity": "unsupported" }) }, body: error.body };
+      return { status: error.status, headers: { ...headers, ...(error.status === 429 && { "Retry-After": "10" }), ...(error.status === 501 && { "X-Emulator-Fidelity": "unsupported" }) }, body: error.body, ...late };
     }
   }
 
-  #dispatch(request: ApiRequest, headers: Record<string, string>): ApiResponse {
+  /** `late` is filled in on the way, so that errors can be late too. */
+  #dispatch(request: ApiRequest, headers: Record<string, string>, late: { delayMs?: number }): ApiResponse {
     const caller = this.auth.authenticate(request.headers.authorization);
     this.#countHit(caller.clientId);
 
@@ -112,6 +124,10 @@ export class Emulator {
       throw new ApiError(404, "404 Not found", `No such endpoint: ${request.method} ${request.pathname}`);
     }
     const { op, params, route, path } = match;
+    const incident = this.incidents.request(op.method, route);
+    if (incident.ids.length) headers["X-Emulator-Incident"] = incident.ids.map(encodeURIComponent).join(",");
+    if (incident.delayMs) late.delayMs = incident.delayMs;
+    if (incident.failure) return { ...incident.failure, headers: { ...headers, ...incident.failure.headers }, operation: op };
     if (!scopeAllows(caller.scopes, op.scopes)) throw forbidden(`The token needs one of these scopes: ${op.scopes!.join(", ")}.`);
     if (this.config.enforceExperimental && op.experimental && request.headers["x-sailpoint-experimental"] !== "true") {
       throw badRequest("This is an experimental API. Set the header X-SailPoint-Experimental: true to use it.");

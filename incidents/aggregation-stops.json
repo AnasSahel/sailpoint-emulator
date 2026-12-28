@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "Aggregation stops",
+  "version": "1.0.0",
+  "description": "Every aggregation is terminated at 40%. What it loaded so far stays",
+  "effects": [
+    { "type": "aggregation", "outcome": "stop", "atPercent": 40 }
+  ]
+}
