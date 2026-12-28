@@ -16,6 +16,7 @@
     "test:sail": "node --test test/clients/sail-cli.ts",
     "test:python": "node --test test/clients/python-sdk.ts",
     "test:go": "node --test test/clients/go-sdk.ts",
+    "coverage": "node scripts/coverage.ts",
     "update-spec": "node scripts/build-catalog.ts"
   },
   "devDependencies": {

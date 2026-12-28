@@ -2,6 +2,8 @@
 
 A fake SailPoint **Identity Security Cloud** tenant that runs on your machine. The official SDKs and the `sail` CLI talk to it as if it were the real thing, so you can build and test without a tenant, without waiting, and without firing anyone by accident.
 
+This is an unofficial project, not made or supported by SailPoint. It holds made-up people only.
+
 ```mermaid
 flowchart LR
   subgraph clients [Your tools, unchanged]
@@ -11,7 +13,7 @@ flowchart LR
   end
   CLI & SDK & HTTP -->|SAIL_BASE_URL| API
   subgraph emulator [Emulator on localhost:8080]
-    API[OAuth + 4,419 API operations] --> Rules[Identity rules<br>access, approvals, campaigns, transforms]
+    API[OAuth + 1,108 API operations] --> Rules[Identity rules<br>access, approvals, campaigns, transforms]
     Rules --> State[(Demo tenant<br>20 people, 4 sources)]
   end
 ```
@@ -24,7 +26,14 @@ You need Node.js 22.18 or later. There is nothing to install.
 node src/cli.ts
 ```
 
-Or with Docker: `docker build -t sailpoint-emulator . && docker run -p 8080:8080 sailpoint-emulator`
+Or with Docker:
+
+```sh
+docker build -t sailpoint-emulator .
+docker run --rm -p 127.0.0.1:8080:8080 sailpoint-emulator
+```
+
+Keep the `127.0.0.1:` part. Without it, Docker opens the port to your whole network, and the emulator's credentials are public.
 
 It prints the settings your tools need:
 
@@ -61,13 +70,18 @@ const roles = await new RolesApi(config).listRolesV1({ limit: 10 });
 
 ## What is real and what is fake
 
-Every response has an `X-Emulator-Fidelity` header that tells you which kind it is.
+SailPoint's specs describe **1,108 distinct operations**. Most exist in several API versions, which makes 4,419 in total. All of them answer, but not all are equally real:
 
-| Kind | What it does | Where |
-|---|---|---|
-| `stateful`, with rules | Changes have consequences: an approved request creates the account, a leaver loses access, a signed-off campaign revokes. | Identities, accounts, sources, roles, access profiles, entitlements, access requests and approvals, certifications, lifecycle states, search, transforms, workflows, SOD checks, config export and import, tokens |
-| `stateful`, plain | Create, read, update and delete work and are remembered. Nothing else happens. | Other APIs that look like a list or a settings page |
-| `sample` | A fixed example from SailPoint's API spec. | Reports, AI insights, one-off actions |
+| How it is served | Reads | Writes | Total | What it does |
+|---|--:|--:|--:|---|
+| Real rules | 60 | 89 | 149 | Changes have consequences: an approved request creates the account, a leaver loses access, a signed-off campaign revokes |
+| Plain storage | 353 | 304 | 657 | Create, read, update and delete work and are remembered. Nothing else happens. A settings page starts with the spec's example |
+| Sample | 104 | 198 | 302 | A fixed answer, usually the spec's example. **These 198 writes report success and change nothing** |
+
+- **Real rules:** identities, accounts, sources, roles, access profiles, entitlements, access requests and approvals, certifications, lifecycle states, search, transforms, workflows, SOD checks, config export and import, tokens.
+- **Sample:** reports, AI insights, source connection tests and one-off actions, for example.
+
+The `X-Emulator-Fidelity` header shows which answers to trust: `stateful` for the first two rows, `sample` for the last. `npm run coverage` counts them again. "Writes" are all calls that are not `GET`, so they include a few searches.
 
 All API versions work and share the same data: `/v3`, `/beta`, `/v2024`, `/v2025`, `/v2026` and the newer `/roles/v1` style.
 
@@ -85,7 +99,7 @@ It answers like SailPoint's published specs say. A real tenant can differ, so ru
 | Option | Meaning |
 |---|---|
 | `-p, --port 8080` | Port. `0` picks a free one |
-| `--host 127.0.0.1` | Address. The Docker image uses `0.0.0.0` |
+| `--host 127.0.0.1` | Address. Inside its container, the Docker image uses `0.0.0.0` |
 | `--org acme` | Tenant name |
 | `--data state.json` | Remember changes between runs |
 | `--empty` | Start without the demo people |
@@ -110,9 +124,10 @@ npm test              # all API operations against the spec, the business rules,
 npm run test:sail     # needs sail on the PATH, or SAIL=/path/to/sail
 npm run test:python   # needs pip install sailpoint
 npm run test:go       # needs Go
+npm run coverage      # how many operations are real, stored or samples
 npm run update-spec   # fetch SailPoint's latest API specs
 ```
 
 One API works like this: `src/handlers/` has a function per operation, such as `"GET /roles/{}"`, for the ones that need rules. `src/generic.ts` serves all the others from the spec.
 
-Not affiliated with SailPoint. The API specs in `spec/` are from [sailpoint-oss/api-specs](https://github.com/sailpoint-oss/api-specs) (MIT, see `spec/LICENSE`).
+The API specs in `spec/` are from [sailpoint-oss/api-specs](https://github.com/sailpoint-oss/api-specs) (MIT, see `spec/LICENSE`).

@@ -173,5 +173,3 @@ function members(ctx: Context, profile: Obj): Obj[] {
 }
 
 const withCount = (ctx: Context, profile: Obj) => ({ ...profile, identityCount: members(ctx, profile).length });
-
-/** Kept here so that other handlers name access paths the same way. */

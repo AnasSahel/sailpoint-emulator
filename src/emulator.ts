@@ -5,7 +5,7 @@ import { Context, type Handler, Reply, type Upload } from "./context.ts";
 import { ApiError, badRequest, forbidden } from "./errors.ts";
 import { lookup } from "./filter.ts";
 import { type Fidelity, GenericEngine } from "./generic.ts";
-import { extraOperations, handlers } from "./handlers/index.ts";
+import { extraOperations, fixedAnswers, handlers } from "./handlers/index.ts";
 import { Router } from "./router.ts";
 import { type Json, Schemas } from "./schema.ts";
 import { seed } from "./seed.ts";
@@ -108,7 +108,10 @@ export class Emulator {
     const handler: Handler | undefined = handlers[`${op.method} ${route}`];
     let fidelity: Fidelity = "stateful";
     let body: Json;
-    if (handler) body = handler(ctx);
+    if (handler) {
+      body = handler(ctx);
+      if (fixedAnswers.has(`${op.method} ${route}`)) fidelity = "sample";
+    }
     else ({ body, fidelity } = this.generic.handle(ctx, route));
 
     let status = op.status;
@@ -118,7 +121,7 @@ export class Emulator {
       body = body.body;
     }
     if (status === 200 && body === undefined && !op.response) status = 204;
-    // "sample" tells the caller that the answer comes from the spec, not from emulated state.
+    // "sample" tells the caller that the answer is fixed and that nothing changed.
     Object.assign(headers, ctx.headers, { "X-Emulator-Fidelity": fidelity });
     if (body !== undefined && !Buffer.isBuffer(body)) body = this.schemas.shape(op.response?.schema, body);
     return { status, headers, body, operation: op };

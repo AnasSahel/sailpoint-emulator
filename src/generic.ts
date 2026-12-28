@@ -33,77 +33,70 @@ export class GenericEngine {
     return Boolean(this.#has("POST", route) && (this.#has("GET", `${route}/{}`) ?? this.#has("DELETE", `${route}/{}`)));
   }
 
-  handle(ctx: Context, route: string): { body: unknown; fidelity: Fidelity } {
-    const stateful = (body: unknown) => ({ body, fidelity: "stateful" as const });
-    const { op, path } = ctx;
+  /** Decides from the spec alone how an operation is served. `item`, `list` and the rest keep state, `sample` does not. */
+  kind(op: Operation, route: string): "item" | "list" | "create" | "bulk-delete" | "settings" | "sample" {
     const parentRoute = route.slice(0, route.lastIndexOf("/"));
-    const parentPath = path.slice(0, path.lastIndexOf("/"));
-    this.#requireParents(ctx, route);
-
-    if (route.endsWith("/{}") && this.isCollection(parentRoute)) {
-      const items = ctx.collection(parentPath);
-      const id = ctx.params.at(-1)!;
-      const item = items.get(id);
-      switch (op.method) {
-        case "GET":
-          if (item) return stateful(item);
-          break;
-        case "DELETE":
-          if (item) {
-            items.delete(item);
-            ctx.store.dropUnder(`${path}/`);
-            return stateful(op.response?.schema === undefined ? undefined : item);
-          }
-          break;
-        case "PATCH":
-          if (item) return stateful(items.update(item, this.#replace(item, applyPatch(item, ctx.body))));
-          break;
-        case "PUT":
-          if (item) return stateful(items.update(item, this.#replace(item, { ...object(ctx.body), ...identityOf(item) })));
-          break;
-      }
-      if (op.method !== "POST") throw notFound(parentRoute.split("/").at(-1)!, id);
-    }
-
+    const isItem = route.endsWith("/{}") && this.isCollection(parentRoute);
+    if (isItem && op.method !== "POST") return "item";
     if (this.isCollection(route)) {
-      if (op.method === "GET" && this.#schemas.isArray(op.response?.schema)) return stateful(ctx.page(ctx.collection(path).all()));
-      if (op.method === "POST" && this.#createsItem(op)) return stateful(this.create(ctx, path));
+      if (op.method === "GET" && this.#schemas.isArray(op.response?.schema)) return "list";
+      if (op.method === "POST" && this.#createsItem(op)) return "create";
     }
+    if (op.method === "POST" && /\/(bulk-delete|delete)$/.test(route) && this.isCollection(parentRoute)) return "bulk-delete";
+    // A settings object: GET plus PUT or PATCH on the same path. File uploads have no JSON to keep.
+    const upload = op.request !== undefined && !op.request.type.includes("json");
+    if (!isItem && !upload && this.#has("GET", route) && (this.#has("PUT", route) ?? this.#has("PATCH", route))) return "settings";
+    return "sample";
+  }
 
-    const bulkDelete = /\/(bulk-delete|delete)$/.test(route) && op.method === "POST" && this.isCollection(parentRoute);
-    if (bulkDelete) {
-      const ids = Array.isArray(ctx.body) ? ctx.body : (Object.values(ctx.body ?? {}).find(Array.isArray) ?? []);
-      const items = ctx.collection(parentPath);
-      for (const id of ids) {
-        const item = items.get(typeof id === "string" ? id : id?.id);
-        if (item) items.delete(item);
+  handle(ctx: Context, route: string): { body: unknown; fidelity: Fidelity } {
+    this.#requireParents(ctx, route);
+    const kind = this.kind(ctx.op, route);
+    return { body: this.#serve(kind, ctx, route), fidelity: kind === "sample" ? "sample" : "stateful" };
+  }
+
+  #serve(kind: ReturnType<GenericEngine["kind"]>, ctx: Context, route: string): unknown {
+    const { op, path } = ctx;
+    const parentPath = path.slice(0, path.lastIndexOf("/"));
+    switch (kind) {
+      case "item": {
+        const items = ctx.collection(parentPath);
+        const id = ctx.params.at(-1)!;
+        const item = items.get(id);
+        if (!item) throw notFound(route.split("/").at(-2)!, id);
+        if (op.method === "PATCH") return items.update(item, this.#replace(item, applyPatch(item, ctx.body)));
+        if (op.method === "PUT") return items.update(item, this.#replace(item, { ...object(ctx.body), ...identityOf(item) }));
+        if (op.method === "GET") return item;
+        items.delete(item);
+        ctx.store.dropUnder(`${path}/`);
+        return op.response?.schema === undefined ? undefined : item;
       }
-      return stateful(this.#sample(op));
-    }
-
-    // A settings object: GET plus PUT or PATCH on the same path.
-    if (!route.endsWith("/{}") || !this.isCollection(parentRoute)) {
-      const settings = this.#has("GET", route);
-      if (settings && (this.#has("PUT", route) ?? this.#has("PATCH", route))) {
-        const current = () => ctx.store.value(path) ?? this.#sample(settings);
-        switch (op.method) {
-          case "GET":
-            return stateful(current());
-          case "PUT":
-          case "POST":
-            // File uploads have no JSON to keep, so they are only acknowledged.
-            if (Object.keys(ctx.files).length || typeof ctx.body !== "object" || Buffer.isBuffer(ctx.body)) break;
-            return stateful(ctx.store.setValue(path, ctx.body));
-          case "PATCH":
-            return stateful(ctx.store.setValue(path, applyPatch(current(), ctx.body)));
-          case "DELETE":
-            ctx.store.setValue(path, undefined);
-            return stateful(undefined);
+      case "list":
+        return ctx.page(ctx.collection(path).all());
+      case "create":
+        return this.create(ctx, path);
+      case "bulk-delete": {
+        const ids = Array.isArray(ctx.body) ? ctx.body : (Object.values(ctx.body ?? {}).find(Array.isArray) ?? []);
+        const items = ctx.collection(parentPath);
+        for (const id of ids) {
+          const item = items.get(typeof id === "string" ? id : id?.id);
+          if (item) items.delete(item);
         }
+        return this.#sample(op);
       }
+      case "settings": {
+        const current = () => ctx.store.value(path) ?? this.#sample(this.#has("GET", route)!);
+        if (op.method === "GET") return current();
+        if (op.method === "PATCH") return ctx.store.setValue(path, applyPatch(current(), ctx.body));
+        if (op.method === "DELETE") {
+          ctx.store.setValue(path, undefined);
+          return undefined;
+        }
+        return ctx.store.setValue(path, object(ctx.body));
+      }
+      case "sample":
+        return this.#sample(op);
     }
-
-    return { body: this.#sample(op), fidelity: "sample" };
   }
 
   /** Stores the request body as a new item, with the fields that SailPoint generates. */
