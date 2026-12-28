@@ -100,7 +100,7 @@ export interface StateSpec {
   removeAllAccess?: boolean;
 }
 
-/** What is wrong with a company folder, in words for the person who writes it. */
+/** What is wrong with a company folder or an incident, in words for the person who writes it. */
 export class PackError extends Error {}
 
 export const DEFAULT_COMPANY = "acme";
@@ -111,8 +111,8 @@ const BUNDLED = fileURLToPath(new URL("../packs/", import.meta.url));
 export const bundledCompanies = (): string[] => readdirSync(BUNDLED).filter((name) => existsSync(join(BUNDLED, name, "pack.json"))).sort();
 
 /** The form of a JSON file. A `?` marks an optional field, and `[x]` is a list of x. */
-type Shape = "text" | "number" | "boolean" | "any" | "texts by name" | [Shape] | { oneOf: string[] } | { fields: Record<string, Shape> };
-const fields = (f: Record<string, Shape>): Shape => ({ fields: f });
+export type Shape = "text" | "number" | "boolean" | "any" | "texts by name" | [Shape] | { oneOf: string[] } | { fields: Record<string, Shape> };
+export const fields = (f: Record<string, Shape>): Shape => ({ fields: f });
 
 const SHAPES = {
   "pack.json": fields({ format: "number", name: "text", version: "text", "description?": "text", org: "text" }),
@@ -148,9 +148,9 @@ const SHAPES = {
   }),
 } satisfies Record<string, Shape>;
 
-const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+export const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 
-function check(value: Json, shape: Shape, at: string): void {
+export function check(value: Json, shape: Shape, at: string): void {
   const bad = (expected: string): never => {
     throw new PackError(`${at} must be ${expected}.`);
   };

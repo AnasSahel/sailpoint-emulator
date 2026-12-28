@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "API down",
+  "version": "1.0.0",
+  "description": "Every API call gets a 503 until the incident is turned off",
+  "effects": [
+    { "type": "request", "status": 503 }
+  ]
+}

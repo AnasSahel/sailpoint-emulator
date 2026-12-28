@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package.json ./
 COPY spec ./spec
 COPY packs ./packs
+COPY incidents ./incidents
 COPY src ./src
 USER node
 ENV HOST=0.0.0.0 PORT=8080

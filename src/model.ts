@@ -246,18 +246,19 @@ export function event(emulator: Emulator, e: { type: string; action: string; ope
   });
 }
 
-/** A background job. The emulator does the work at once, so tasks are born complete. */
-export function task(emulator: Emulator, name: string, target: Obj | undefined, options: { attributes?: Obj; messages?: string[]; status?: "SUCCESS" | "WARNING" | "ERROR" } = {}): Obj {
+/** A background job. The emulator does the work at once, so tasks are born complete, unless an incident stops them at `percent`. */
+export function task(emulator: Emulator, name: string, target: Obj | undefined, options: { attributes?: Obj; messages?: string[]; status?: "SUCCESS" | "WARNING" | "ERROR" | "TERMINATED" | "UNFINISHED"; percent?: number } = {}): Obj {
   const at = now();
+  const unfinished = options.status === "UNFINISHED";
   const messages = (options.messages ?? []).map((text) => ({
-    type: options.status === "ERROR" ? "ERROR" : options.status === "WARNING" ? "WARN" : "INFO",
+    type: options.status === "ERROR" || options.status === "TERMINATED" ? "ERROR" : options.status === "WARNING" ? "WARN" : "INFO",
     localizedText: { locale: "en-US", message: text }, key: text, parameters: [],
   }));
   return emulator.store.collection("/task-status").put({
     id: hexId(), type: "QUARTZ", uniqueName: `${name} ${at}`, description: name, parentName: null, launcher: "slpt.admin",
     target: target ? { id: target.id, type: target.connector ? "APPLICATION" : "IDENTITY", name: target.name } : null,
-    created: at, modified: at, launched: at, completed: at, completionStatus: options.status ?? "SUCCESS", messages, returns: [],
-    attributes: options.attributes ?? {}, progress: "Completed", percentComplete: 100,
+    created: at, modified: at, launched: at, completed: unfinished ? null : at, completionStatus: unfinished ? null : (options.status ?? "SUCCESS"), messages, returns: [],
+    attributes: options.attributes ?? {}, progress: unfinished ? "Started" : "Completed", percentComplete: options.percent ?? 100,
     taskDefinitionSummary: { id: hexId(), uniqueName: name, description: name, parentName: name, executor: "emulator", arguments: {} },
   });
 }

@@ -13,9 +13,10 @@ flowchart LR
   end
   CLI & SDK & HTTP -->|SAIL_BASE_URL| API
   subgraph emulator [Emulator on localhost:8080]
-    API[OAuth + 910 API operations] --> Rules[Identity rules<br>access, approvals, campaigns, transforms]
+    API[OAuth + 911 API operations] --> Rules[Identity rules<br>access, approvals, campaigns, transforms]
     Rules --> State[(Tenant state)]
     Pack[Company folder<br>people, sources, access] -->|start, reset| State
+    Incident[Incident files<br>errors, delays, broken sources] -.->|on, off| API
   end
 ```
 
@@ -86,20 +87,42 @@ docker run --rm -p 127.0.0.1:8080:8080 -v ./my-company:/company sailpoint-emulat
 
 To make your own, copy `packs/acme` and change the files. No code is needed, and a mistake stops the start with the file and the reason. [packs/README.md](packs/README.md) explains every file. Use made-up people only.
 
+## Incidents
+
+Does your code survive a bad day? An incident breaks the tenant on purpose, so you can test retries and timeouts, or show a class how to find a broken source.
+
+| Incident | What happens |
+|---|---|
+| `rate-limited` | The first 3 API calls get a 429, then all is well again |
+| `api-down` | Every API call gets a 503 |
+| `slow-api` | Every answer takes 3 seconds longer |
+| `expired-credentials` | Direct sources turn unhealthy, their connection test and their aggregations fail |
+| `aggregation-fails` | Aggregations end in an error and change nothing |
+| `aggregation-stalls` | Aggregations get stuck at 40% and never end |
+| `aggregation-stops` | Aggregations are terminated at 40%. What they loaded stays |
+
+```sh
+node src/cli.ts --incident rate-limited --incident ./my-incident.json     # from the start
+curl -X POST localhost:8080/_emulator/incidents/api-down                  # on
+curl -X DELETE localhost:8080/_emulator/incidents/api-down                # off
+```
+
+Your own is one JSON file, no code needed. [incidents/README.md](incidents/README.md) explains it.
+
 ## What is real and what is fake
 
 SailPoint's specs describe **1,108 distinct operations**. Most exist in several API versions, which makes 4,419 in total. They are not all equally real:
 
 | How it is served | Reads | Writes | Total | What it does |
 |---|--:|--:|--:|---|
-| Real rules | 60 | 89 | 149 | Changes have consequences: an approved request creates the account, a leaver loses access, a signed-off campaign revokes |
+| Real rules | 61 | 90 | 151 | Changes have consequences: an approved request creates the account, a leaver loses access, a signed-off campaign revokes |
 | Plain storage | 353 | 304 | 657 | Create, read, update and delete work and are remembered. Nothing else happens. A settings page starts with the spec's example |
-| Sample | 104 | 0 | 104 | A fixed answer, usually the spec's example |
-| Not supported | 0 | 198 | 198 | Fails with status 501 and "Not supported by the emulator". Nothing changes |
+| Sample | 103 | 0 | 103 | A fixed answer, usually the spec's example |
+| Not supported | 0 | 197 | 197 | Fails with status 501 and "Not supported by the emulator". Nothing changes |
 
 - **Real rules:** identities, accounts, sources, roles, access profiles, entitlements, access requests and approvals, certifications, lifecycle states, search, transforms, workflows, SOD checks, config export and import, tokens.
 - **Sample:** reports and AI insights, for example.
-- **Not supported:** source connection tests, password changes, machine account actions and running reports, for example. `npm run coverage` lists them all.
+- **Not supported:** password changes, machine account actions and running reports, for example. `npm run coverage` lists them all.
 
 The `X-Emulator-Fidelity` header says which kind an answer is: `stateful` for the first two rows, then `sample` and `unsupported`. "Writes" are all calls that are not `GET`, so they include a few searches.
 
@@ -107,12 +130,12 @@ All API versions work and share the same data: `/v3`, `/beta`, `/v2024`, `/v2025
 
 **Not emulated**
 
-- Real connectors. An aggregation reads the CSV you upload, or finds nothing new.
+- Real connectors. An aggregation reads the CSV you upload, or finds nothing new. A connection test succeeds unless an incident breaks the source, whatever its settings.
 - Rules (BeanShell) and the actions inside workflows. A workflow follows its branches, but sends no email.
-- Waiting. Background jobs finish at once.
+- Waiting. Background jobs finish at once, or never when an incident stalls them.
 - `sail connectors invoke`, UI plugins, Non-Employee Risk Management and IdentityIQ.
 
-It answers like SailPoint's published specs say. A real tenant can differ, so run a final check there.
+[docs/known-gaps.md](docs/known-gaps.md) lists what the public documentation leaves open. The emulator answers like SailPoint's published specs say. A real tenant can differ, so run a final check there.
 
 ## Options
 
@@ -121,6 +144,7 @@ It answers like SailPoint's published specs say. A real tenant can differ, so ru
 | `-p, --port 8080` | Port. `0` picks a free one |
 | `--host 127.0.0.1` | Address. Inside its container, the Docker image uses `0.0.0.0` |
 | `--company acme` | Company to load: a name from `packs/`, or the path of a folder |
+| `--incident api-down` | Start with something broken: a name from `incidents/`, or the path of a file. Repeat it for several |
 | `--org acme` | Tenant name. Without it, the company sets the name |
 | `--data state.json` | Remember changes between runs. The file belongs to one company |
 | `--empty` | Start without a company: no people, no access |
@@ -132,8 +156,11 @@ For tests:
 
 | Request | Effect |
 |---|---|
-| `POST /_emulator/reset` | Back to the chosen company, with its files as they were at the start |
+| `POST /_emulator/reset` | Back to the company and the incidents chosen at start, with their files as they were then |
 | `GET /_emulator/health` | Tells which company is running |
+| `GET /_emulator/incidents` | Lists the incidents that are on, with the number of calls each effect has hit, and those available |
+| `POST` or `DELETE /_emulator/incidents/{name}` | Turns one on or off |
+| `POST /_emulator/incidents` | Turns on your own, sent as the JSON body |
 | `GET /_emulator/state`, `PUT /_emulator/state` | Save and restore everything |
 
 These need no login and the credentials are public, so do not put the emulator on an open network or real data in it.

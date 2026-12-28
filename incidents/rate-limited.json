@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "Rate limited",
+  "version": "1.0.0",
+  "description": "The first 3 API calls get a 429, then all is well again",
+  "effects": [
+    { "type": "request", "status": 429, "retryAfter": 1, "times": 3 }
+  ]
+}

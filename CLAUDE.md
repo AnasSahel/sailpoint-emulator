@@ -33,9 +33,12 @@ A request goes through `server.ts` (HTTP), `emulator.ts` (login, routing, checks
 | `src/model.ts` | Identity rules that handlers share: who has which access, grant, revoke, lifecycle |
 | `src/search.ts`, `src/transforms.ts`, `src/filter.ts` | SailPoint's query, transform and filter languages |
 | `packs/` | The companies, as data files. `packs/README.md` explains the format. `--company` picks one |
+| `incidents/` | What can go wrong, one data file each. `incidents/README.md` explains the format. `--incident` or `/_emulator/incidents` turns them on |
+| `src/incidents.ts` | Reads and checks incidents, and tells the rest of the emulator what goes wrong now |
 | `src/pack.ts`, `src/seed.ts` | Reads and checks a company folder, and turns it into tenant state |
 | `src/store.ts` | State |
 | `test/pack.test.ts` | Company folders. Acme must equal `test/fixtures/acme-state.json` |
+| `test/incidents.test.ts` | Every kind of incident, on, off and reset |
 | `test/contract.test.ts` | Calls every operation and checks each successful answer against its schema |
 | `test/tenant.test.ts` | The business rules |
 | `test/clients/` | The real CLI and SDKs |
@@ -49,13 +52,13 @@ Good to know:
 ## Working rules
 
 **Design**
-- Aim for a small core (state, clock, events, reset) that knows nothing about endpoints, companies or incidents. The rest becomes versioned packs that can be combined. Companies are packs, the rest is not yet, so move it that way and not further off.
+- Aim for a small core (state, clock, events, reset) that knows nothing about endpoints, companies or incidents. The rest becomes versioned packs that can be combined. Companies and incidents are packs, the rest is not yet, so move it that way and not further off.
 - Prefer configuration to code. A new company or incident should need no code.
 - Do not build an extension point until two real cases need it.
 - Choose fidelity per capability: static, stateful or simulated. Unsupported calls must fail clearly and never fake success. In practice: a write with no real effect answers 501 (`unsupported()` in `src/errors.ts`), and only reads may answer with a sample.
 
 **Sources**
-- Use SailPoint's public specs and developer documentation, or the source code of its own clients. Never invent behaviour: record unknowns in `docs/known-gaps.md` (create it with the first entry).
+- Use SailPoint's public specs and developer documentation, or the source code of its own clients. Never invent behaviour: record unknowns in `docs/known-gaps.md`.
 - Do not use AnasSahel/emulators as a model unless Anas asks.
 
 **Work**

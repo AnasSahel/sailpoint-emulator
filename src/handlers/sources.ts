@@ -1,6 +1,7 @@
 import { type Context, type Handlers, Reply, type Upload } from "../context.ts";
 import { parseCsv, toCsv } from "../csv.ts";
-import { badRequest, conflict } from "../errors.ts";
+import { badRequest, conflict, notFound, unsupported } from "../errors.ts";
+import { hasConnection } from "../incidents.ts";
 import { accountsOf, activity, correlate, entitlementsOfAccount, identityOf, newAccount, ref, setAccountDisabled, task } from "../model.ts";
 import { applyPatch } from "../patch.ts";
 import { type Obj, hexId, now } from "../store.ts";
@@ -19,11 +20,13 @@ function createSource(ctx: Context): Obj {
     attributes: ["id", "name", "givenName", "familyName", "e-mail"].map((a) => ({ name: a, nativeName: null, type: "STRING", schema: null, description: "", isMulti: false, isEntitlement: false, isGroup: false, isManaged: false })),
   };
   ctx.collection(`/sources/${id}/schemas`).put(schema);
-  return ctx.emulator.generic.create(ctx, "/sources", {
+  const created = ctx.emulator.generic.create(ctx, "/sources", {
     id, type: isFile ? "DelimitedFile" : (ctx.body.type ?? ctx.body.connector), connectionType: isFile ? "file" : "direct", connectorName: ctx.body.connectorName ?? ctx.body.connector, connectorId: ctx.body.connector, connectorImplementationId: ctx.body.connector,
     features: ctx.body.features ?? [], authoritative: ctx.body.authoritative ?? false, healthy: true, status: "SOURCE_STATE_HEALTHY", since: now(), deleteThreshold: ctx.body.deleteThreshold ?? 10,
     schemas: ctx.body.schemas ?? [ref(schema, "CONNECTOR_SCHEMA")], connectorAttributes: ctx.body.connectorAttributes ?? {},
   });
+  ctx.emulator.incidents.sourcesChanged();
+  return created;
 }
 
 function deleteSource(ctx: Context): Obj {
@@ -68,6 +71,24 @@ function createIdentity(ctx: Context, s: Obj, native: string, attributes: Obj): 
   });
 }
 
+/**
+ * What an aggregation gets done before an incident ends it: `count` of `total`, all of them without an incident.
+ * `result` is how its task ends.
+ */
+function progressOf(ctx: Context, s: Obj): { incident: boolean; failed: boolean; count: (total: number) => number; result: Parameters<typeof task>[3]; status: string } {
+  const incident = ctx.emulator.incidents.aggregation(s);
+  if (!incident) return { incident: false, failed: false, count: (total) => total, result: {}, status: "COMPLETED" };
+  const { outcome, atPercent, message } = incident;
+  const ends = {
+    fail: { status: "ERROR", text: "The aggregation failed.", aggregation: "TERMINATED" },
+    stop: { status: "TERMINATED", text: "The aggregation was terminated.", aggregation: "CANCELLED" },
+    stall: { status: "UNFINISHED", text: undefined, aggregation: "ACCOUNTS_COLLECTED" },
+  } as const;
+  const { status, text, aggregation } = ends[outcome];
+  const messages = [message ?? text].filter((m) => m !== undefined);
+  return { incident: true, failed: outcome === "fail", count: (total) => Math.floor((total * atPercent) / 100), result: { status, percent: atPercent, messages }, status: aggregation };
+}
+
 /** Account aggregation. With a CSV file it loads the rows. Without one, it re-correlates what is there. */
 function aggregateAccounts(ctx: Context): Obj {
   const s = source(ctx);
@@ -76,12 +97,21 @@ function aggregateAccounts(ctx: Context): Obj {
   const file = firstFile(ctx);
   let created = 0;
   let updated = 0;
+  const progress = progressOf(ctx, s);
+  let total: number | undefined;
+  let processed: number | undefined;
   if (file) {
-    const rows = parseCsv(file.content.toString("utf8"));
+    let rows = parseCsv(file.content.toString("utf8"));
     const schema = accountSchema(ctx, s);
     const key = schema?.identityAttribute ?? "id";
     const multi = new Set((schema?.attributes ?? []).filter((a: Obj) => a.isMulti).map((a: Obj) => a.name));
     if (rows.length && !(key in rows[0]!)) throw badRequest(`The file has no "${key}" column, which is the identity attribute of the account schema.`);
+    if (progress.incident) {
+      const accountsIn = (part: typeof rows) => new Set(part.map((row) => row[key]).filter(Boolean)).size;
+      total = accountsIn(rows);
+      rows = rows.slice(0, progress.count(rows.length));
+      processed = accountsIn(rows);
+    }
     const known = new Map(existing().map((a) => [a.nativeIdentity, a]));
     for (const row of rows) {
       const native = row[key]!;
@@ -106,13 +136,18 @@ function aggregateAccounts(ctx: Context): Obj {
     }
     for (const account of known.values()) delete account._row;
     for (const account of existing()) account.hasEntitlements = entitlementsOfAccount(ctx.store, account).length > 0;
-    s.accountsFile = { name: file.filename, key: null, uploadTime: now(), expiry: null, expired: false, bucket: null };
-  } else {
+    if (!progress.failed) s.accountsFile = { name: file.filename, key: null, uploadTime: now(), expiry: null, expired: false, bucket: null };
+  } else if (!progress.incident) {
     for (const account of existing().filter((a) => a.uncorrelated)) correlate(account, matchIdentity(ctx, s, account.attributes));
   }
-  const total = existing().length;
-  const t = task(ctx.emulator, "Cloud Account Aggregation", s, { attributes: { appId: s.id, total, created, updated }, messages: [`${total} accounts, ${created} created, ${updated} updated`] });
-  ctx.store.setValue(`/account-aggregations/${t.id}/status`, { start: t.created, status: "COMPLETED", totalAccounts: total, processedAccounts: total, totalAccountsMarkedForDeletion: 0, deletedAccounts: 0, totalIdentities: total, processedIdentities: total });
+  total ??= existing().length;
+  processed ??= progress.count(total);
+  const t = task(ctx.emulator, "Cloud Account Aggregation", s, { attributes: { appId: s.id, total, created, updated }, messages: [`${total} accounts, ${created} created, ${updated} updated`], ...progress.result });
+  ctx.store.setValue(`/account-aggregations/${t.id}/status`, {
+    start: t.created, status: progress.status,
+    // SailPoint gives the counts only in these two states.
+    ...(["COMPLETED", "ACCOUNTS_COLLECTED"].includes(progress.status) && { totalAccounts: total, processedAccounts: processed, totalAccountsMarkedForDeletion: 0, deletedAccounts: 0, totalIdentities: total, processedIdentities: processed }),
+  });
   return { success: true, task: { ...legacyTask(t), attributes: { appId: s.id, optimizedAggregation: "enabled" } } };
 }
 
@@ -122,7 +157,9 @@ function aggregateEntitlements(ctx: Context): Obj {
   const entitlements = ctx.collection("/entitlements");
   const type = ctx.query.get("objectType") ?? "group";
   const attribute = accountSchema(ctx, s)?.attributes?.find((a: Obj) => a.isEntitlement)?.name ?? "groups";
-  for (const row of file ? parseCsv(file.content.toString("utf8")) : []) {
+  const progress = progressOf(ctx, s);
+  const rows = file ? parseCsv(file.content.toString("utf8")) : [];
+  for (const row of rows.slice(0, progress.count(rows.length))) {
     const value = row.value || row.id || row.name;
     if (!value) continue;
     const found = entitlements.find((e) => e.source.id === s.id && e.value === value);
@@ -133,7 +170,7 @@ function aggregateEntitlements(ctx: Context): Obj {
       entitlements.put({ id: hexId(), ...fields, attribute, value, sourceSchemaObjectType: type, privileged: false, privilegeLevel: { direct: "NONE", effective: "NONE" }, tags: null, cloudGoverned: false, requestable: false, owner: s.owner, additionalOwners: null, manuallyUpdatedFields: null, accessModelMetadata: { attributes: [] }, created: at, modified: at, source: ref(s, "SOURCE"), segments: [], directPermissions: [] });
     }
   }
-  return legacyTask(task(ctx.emulator, "Cloud Group Aggregation", s));
+  return legacyTask(task(ctx.emulator, "Cloud Group Aggregation", s, progress.result));
 }
 
 /** Aggregation endpoints answer with an older task format. */
@@ -214,13 +251,25 @@ export const sourceHandlers: Handlers = {
   },
   "POST /sources/{}/connector/peek-resource-objects": (ctx) => {
     const s = source(ctx);
+    if (ctx.emulator.incidents.connectionError(s) !== undefined) throw unsupported("reading from a source while an incident breaks its connection");
     const limit = ctx.body?.maxCount ?? 25;
     const resourceObjects = ctx.collection("/accounts").all().filter((a) => a.sourceId === s.id).slice(0, limit).map((a) => ({ instance: null, identity: a.nativeIdentity, uuid: a.uuid, previousIdentity: null, name: a.name, objectType: "account", incomplete: false, incremental: false, delete: false, remove: false, missing: null, attributes: a.attributes, finalUpdate: false }));
     return { id: s.id, name: s.name, objectCount: resourceObjects.length, elapsedMillis: 42, resourceObjects };
   },
+  "POST /sources/{}/connector/check-connection": (ctx) => {
+    const s = source(ctx);
+    if (!hasConnection(s)) throw unsupported("testing the connection of a source that is loaded from files");
+    const error = ctx.emulator.incidents.connectionError(s);
+    return { id: s.id, name: s.name, status: error === undefined ? "SUCCESS" : "FAILURE", elapsedMillis: 42, details: error === undefined ? {} : { error } };
+  },
   "GET /sources/{}/source-health": (ctx) => {
     const s = source(ctx);
     return { id: s.id, externalId: null, type: s.type, name: s.name, org: ctx.emulator.config.org, isAuthoritative: s.authoritative, isCluster: Boolean(s.cluster), hostname: "emulator", pod: ctx.emulator.config.pod, iqServiceVersion: null, status: s.status, since: s.since };
+  },
+  "GET /account-aggregations/{}/status": (ctx) => {
+    const status = ctx.store.value(ctx.path);
+    if (!status) throw notFound("account aggregation", ctx.params[0]);
+    return status;
   },
   "GET /sources/{}/schemas/accounts": schemaCsv("account"),
   "GET /sources/{}/schemas/entitlements": schemaCsv("entitlement"),

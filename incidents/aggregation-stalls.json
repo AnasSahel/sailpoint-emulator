@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "Aggregation stalls",
+  "version": "1.0.0",
+  "description": "Every aggregation gets stuck at 40% and never ends",
+  "effects": [
+    { "type": "aggregation", "outcome": "stall", "atPercent": 40 }
+  ]
+}
