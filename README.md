@@ -14,7 +14,8 @@ flowchart LR
   CLI & SDK & HTTP -->|SAIL_BASE_URL| API
   subgraph emulator [Emulator on localhost:8080]
     API[OAuth + 910 API operations] --> Rules[Identity rules<br>access, approvals, campaigns, transforms]
-    Rules --> State[(Demo tenant<br>20 people, 4 sources)]
+    Rules --> State[(Tenant state)]
+    Pack[Company folder<br>people, sources, access] -->|start, reset| State
   end
 ```
 
@@ -68,6 +69,23 @@ const roles = await new RolesApi(config).listRolesV1({ limit: 10 });
 
 **Python**: `Configuration()` reads the variables above. **Go**: so does `sailpoint.NewDefaultConfiguration()`.
 
+## Companies
+
+A company is a folder of data files. Two come with the emulator:
+
+| Company | What it is good for |
+|---|---|
+| `acme` (default) | 20 people, one HR source. A general demo |
+| `harbor-clinic` | A hospital with 12 people. Contractors in a second HR source, roles by ward, and one person who can both prescribe and dispense medication |
+
+```sh
+node src/cli.ts --company harbor-clinic
+node src/cli.ts --company ./my-company    # your own folder
+docker run --rm -p 127.0.0.1:8080:8080 -v ./my-company:/company sailpoint-emulator --company /company
+```
+
+To make your own, copy `packs/acme` and change the files. No code is needed, and a mistake stops the start with the file and the reason. [packs/README.md](packs/README.md) explains every file. Use made-up people only.
+
 ## What is real and what is fake
 
 SailPoint's specs describe **1,108 distinct operations**. Most exist in several API versions, which makes 4,419 in total. They are not all equally real:
@@ -102,9 +120,10 @@ It answers like SailPoint's published specs say. A real tenant can differ, so ru
 |---|---|
 | `-p, --port 8080` | Port. `0` picks a free one |
 | `--host 127.0.0.1` | Address. Inside its container, the Docker image uses `0.0.0.0` |
-| `--org acme` | Tenant name |
-| `--data state.json` | Remember changes between runs |
-| `--empty` | Start without the demo people |
+| `--company acme` | Company to load: a name from `packs/`, or the path of a folder |
+| `--org acme` | Tenant name. Without it, the company sets the name |
+| `--data state.json` | Remember changes between runs. The file belongs to one company |
+| `--empty` | Start without a company: no people, no access |
 | `--rate-limit 100` | Answer 429 after this many requests in 10 seconds, like SailPoint |
 | `--enforce-experimental` | Require the `X-SailPoint-Experimental` header |
 | `--tls-key`, `--tls-cert` | Serve HTTPS |
@@ -113,7 +132,8 @@ For tests:
 
 | Request | Effect |
 |---|---|
-| `POST /_emulator/reset` | Back to the demo data |
+| `POST /_emulator/reset` | Back to the chosen company, with its files as they were at the start |
+| `GET /_emulator/health` | Tells which company is running |
 | `GET /_emulator/state`, `PUT /_emulator/state` | Save and restore everything |
 
 These need no login and the credentials are public, so do not put the emulator on an open network or real data in it.
