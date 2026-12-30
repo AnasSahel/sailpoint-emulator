@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Auth, scopeAllows } from "./auth.ts";
 import { type Operation, loadCatalog } from "./catalog.ts";
 import { Context, type Handler, Reply, type Upload } from "./context.ts";
+import { type CustomHandler, type CustomHandlers, customHandlers, runCustom } from "./custom.ts";
 import { ApiError, badRequest, forbidden } from "./errors.ts";
 import { lookup } from "./filter.ts";
 import { type Fidelity, GenericEngine } from "./generic.ts";
@@ -32,9 +33,11 @@ export interface Config {
   rateLimit: number;
   /** Reject experimental endpoints when the X-SailPoint-Experimental header is missing. */
   enforceExperimental: boolean;
+  /** Your own handlers, by operation without the API version: `{ "POST /set-password": (ctx, next) => ... }`. */
+  handlers: CustomHandlers;
 }
 
-export const defaults: Omit<Config, "org"> = { company: DEFAULT_COMPANY, pod: "emulator", empty: false, incidents: [], jobSeconds: 0, rateLimit: 0, enforceExperimental: false };
+export const defaults: Omit<Config, "org"> = { company: DEFAULT_COMPANY, pod: "emulator", empty: false, incidents: [], jobSeconds: 0, rateLimit: 0, enforceExperimental: false, handlers: {} };
 
 export interface ApiRequest {
   method: string;
@@ -69,9 +72,12 @@ export class Emulator {
   readonly adminId = stableId("identity:slpt.admin");
   readonly tenantId: string;
   readonly generic: GenericEngine;
+  readonly #custom: Map<string, CustomHandler>;
   readonly #hits = new Map<string, number[]>();
 
-  constructor(config: Partial<Config> = {}) {
+  constructor(options: Partial<Config> = {}) {
+    // An option that is there but undefined means its default.
+    const config: Partial<Config> = Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined));
     const pack = loadPack(config.company ?? defaults.company);
     this.config = { ...defaults, ...config, org: config.org ?? pack.org };
     this.pack = this.config.empty ? undefined : pack;
@@ -79,6 +85,7 @@ export class Emulator {
     const catalog = loadCatalog();
     this.schemas = new Schemas(catalog.schemas, () => this.store.now());
     this.router = new Router([...catalog.operations, ...extraOperations]);
+    this.#custom = customHandlers(this.config.handlers, this.router);
     this.generic = new GenericEngine(this.schemas, this.router);
     this.auth = new Auth(this);
     this.incidents = new Incidents(this, this.config.incidents);
@@ -100,6 +107,13 @@ export class Emulator {
     this.store.clear();
     seed(this, this.pack);
     this.incidents.start();
+  }
+
+  /** Moves the tenant's time forward, then does what became due. */
+  advance(seconds: number): void {
+    if (!(Number.isSafeInteger(seconds) && seconds > 0)) throw badRequest("The clock moves by a whole number of seconds above 0. It only moves forward, and a reset returns to real time.");
+    if (!this.store.clock.advance(seconds * 1000)) throw badRequest("The clock cannot go past the year 9998.");
+    this.jobs.settle();
   }
 
   lookup(item: Obj, path: string): Json {
@@ -138,18 +152,18 @@ export class Emulator {
     if (this.config.enforceExperimental && op.experimental && request.headers["x-sailpoint-experimental"] !== "true") {
       throw badRequest("This is an experimental API. Set the header X-SailPoint-Experimental: true to use it.");
     }
-    const handler: Handler | undefined = handlers[`${op.method} ${route}`];
+    const key = `${op.method} ${route}`;
+    const handler: Handler | undefined = handlers[key];
+    const custom = this.#custom.get(key);
     // What is wrong with the body does not matter when no body would work.
-    if (handler !== undefined || this.generic.kind(op, route) !== "unsupported") this.#checkBody(op, request.body);
+    if (custom !== undefined || handler !== undefined || this.generic.kind(op, route) !== "unsupported") this.#checkBody(op, request.body);
 
     const ctx = new Context({ emulator: this, op, params, path, query: request.query, body: request.body, files: request.files ?? {}, caller });
-    let fidelity: Fidelity = "stateful";
-    let body: Json;
-    if (handler) {
-      body = handler(ctx);
-      if (fixedAnswers.has(`${op.method} ${route}`)) fidelity = "sample";
-    }
-    else ({ body, fidelity } = this.generic.handle(ctx, route));
+    const builtIn = (): { body: Json; fidelity: Fidelity } =>
+      handler ? { body: handler(ctx), fidelity: fixedAnswers.has(key) ? "sample" : "stateful" } : this.generic.handle(ctx, route);
+    // Set before the handler runs, so that its errors say it too.
+    if (custom) headers["X-Emulator-Fidelity"] = "custom";
+    let { body, fidelity } = custom ? { body: runCustom(key, custom, ctx, () => builtIn().body), fidelity: "custom" as const } : builtIn();
 
     let status = op.status;
     if (body instanceof Reply) {
@@ -158,7 +172,7 @@ export class Emulator {
       body = body.body;
     }
     if (status === 200 && body === undefined && !op.response) status = 204;
-    // "sample" tells the caller that the answer is fixed.
+    // "sample" tells the caller that the answer is fixed, and "custom" that it is not the emulator's own.
     Object.assign(headers, ctx.headers, { "X-Emulator-Fidelity": fidelity });
     if (body !== undefined && !Buffer.isBuffer(body)) body = this.schemas.shape(op.response?.schema, body);
     return { status, headers, body, operation: op };

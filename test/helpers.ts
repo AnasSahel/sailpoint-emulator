@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import type { AddressInfo } from "node:net";
 import { DEFAULT_CLIENT_ID, DEFAULT_CLIENT_SECRET } from "../src/auth.ts";
 import type { Upload } from "../src/context.ts";
 import { type Config, Emulator } from "../src/emulator.ts";
-import { createServer } from "../src/server.ts";
 import type { Json } from "../src/schema.ts";
+import { type StartOptions, startEmulator } from "../src/start.ts";
 import type { Obj } from "../src/store.ts";
 
 export const credentials = { clientId: DEFAULT_CLIENT_ID, clientSecret: DEFAULT_CLIENT_SECRET };
@@ -40,13 +39,10 @@ export function tenant(config: Partial<Config> = {}) {
 }
 
 /** Runs the real HTTP server on a free port. */
-export async function listen(config: Partial<Config> = {}) {
-  const emulator = new Emulator(config);
-  const server = createServer(emulator);
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const url = `http://localhost:${(server.address() as AddressInfo).port}`;
-  const env = { ...process.env, SAIL_BASE_URL: url, SAIL_CLIENT_ID: DEFAULT_CLIENT_ID, SAIL_CLIENT_SECRET: DEFAULT_CLIENT_SECRET, SAIL_AUTHTYPE: "pat" };
-  return { emulator, url, env, close: () => (server.closeAllConnections(), server.close()) };
+export async function listen(options: StartOptions = {}) {
+  const tenant = await startEmulator(options);
+  const env = { ...process.env, SAIL_BASE_URL: tenant.url, SAIL_CLIENT_ID: tenant.clientId, SAIL_CLIENT_SECRET: tenant.clientSecret, SAIL_AUTHTYPE: "pat" };
+  return { ...tenant, env };
 }
 
 /** Runs a program and returns what it printed. Fails when the program does. */

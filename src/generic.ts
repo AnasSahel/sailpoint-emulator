@@ -6,7 +6,8 @@ import type { Router } from "./router.ts";
 import type { Schemas } from "./schema.ts";
 import { type Obj, hexId, uuid } from "./store.ts";
 
-export type Fidelity = "stateful" | "sample";
+/** `custom` answers come from a handler outside the emulator. */
+export type Fidelity = "stateful" | "sample" | "custom";
 
 /**
  * Serves every operation that has no handler of its own, from its OpenAPI definition alone.

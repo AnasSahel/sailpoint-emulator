@@ -133,6 +133,57 @@ curl -X POST localhost:8080/_emulator/clock -H 'Content-Type: application/json' 
 - All dates of the tenant follow the clock, and so does `now-7d` in a search or a transform.
 - Tokens, the rate limit and the delays of incidents stay on real time, because your code counts those on its own clock. The expiry date of a personal access token follows the tenant's.
 
+## In your tests
+
+Start a tenant from your own code. It listens on a free port, so several can run at the same time.
+
+```sh
+npm install --save-dev github:AnasSahel/sailpoint-emulator    # not on npm yet
+```
+
+```ts
+import { badRequest, startEmulator } from "sailpoint-emulator";
+
+const tenant = await startEmulator({
+  company: "acme",
+  handlers: {
+    // Not supported by the emulator: now it does what your project needs.
+    "POST /set-password": (ctx) => {
+      ctx.require("/accounts", ctx.body.accountId);    // a 404 when there is no such account
+      return { requestId: "1", state: "IN_PROGRESS" };
+    },
+    // Supported: add a rule, then let the emulator do the rest.
+    "POST /roles": (ctx, next) => {
+      if (!ctx.body.description) throw badRequest("A description is required.");
+      return next();
+    },
+  },
+});
+
+tenant.url; tenant.clientId; tenant.clientSecret;   // for the SDK
+tenant.advance(600);                                // move the clock 10 minutes
+tenant.incidents.turnOn("api-down");
+tenant.reset();                                     // between tests, takes a few milliseconds
+await tenant.close();
+```
+
+`startEmulator` takes the [options](#options) below in another spelling: `company`, `org`, `dataFile`, `empty`, `incidents`, `jobSeconds`, `rateLimit`, `enforceExperimental`, `port`, `host` and `tls`. Your editor lists them.
+
+**Your own handlers**
+
+```
+request -> login -> incidents -> permissions -> required fields
+        -> your handler -- next() --> what the emulator does by itself
+        -> answer in the shape of SailPoint's schema
+```
+
+- The name is the operation without its API version. One handler serves `/v3`, `/v2025` and the rest.
+- A name that SailPoint's specs do not have stops the start, so a typo cannot go unnoticed.
+- `ctx` holds the request (`body`, `params`, `query`, `caller`) and the tenant (`collection("/roles")`, `now()`). What you store there, a reset removes.
+- Return the body, or a `Reply` to set the status and headers too. Fields that SailPoint's schema does not have are dropped.
+- To fail, throw `badRequest`, `notFound`, `forbidden` or `conflict`. Changes made before that stay.
+- Handlers answer at once. One that is `async` fails with that reason.
+
 ## What is real and what is fake
 
 SailPoint's specs describe **1,108 distinct operations**. Most exist in several API versions, which makes 4,419 in total. They are not all equally real:
@@ -148,7 +199,7 @@ SailPoint's specs describe **1,108 distinct operations**. Most exist in several 
 - **Sample:** reports and AI insights, for example.
 - **Not supported:** password changes, machine account actions and running reports, for example. `npm run coverage` lists them all.
 
-The `X-Emulator-Fidelity` header says which kind an answer is: `stateful` for the first two rows, then `sample` and `unsupported`. "Writes" are all calls that are not `GET`, so they include a few searches.
+The `X-Emulator-Fidelity` header says which kind an answer is: `stateful` for the first two rows, then `sample` and `unsupported`. `custom` is an answer from [your own handler](#in-your-tests). "Writes" are all calls that are not `GET`, so they include a few searches.
 
 All API versions work and share the same data: `/v3`, `/beta`, `/v2024`, `/v2025`, `/v2026` and the newer `/roles/v1` style.
 
@@ -201,6 +252,7 @@ npm test              # all API operations against the spec, the business rules,
 npm run test:sail     # needs sail on the PATH, or SAIL=/path/to/sail
 npm run test:python   # needs pip install sailpoint
 npm run test:go       # needs Go
+npm run test:library  # installs the emulator in an empty project and uses it there
 npm run coverage      # how many operations are real, stored, samples or not supported
 npm run update-spec   # fetch SailPoint's latest API specs
 ```
